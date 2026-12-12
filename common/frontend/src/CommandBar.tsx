@@ -4466,12 +4466,10 @@ export function CommandBar() {
                         </div>
                       </div>
                     </div>
-                  </>
-                )}
 
-                {/* TAB 2: HYBRID AUTH, PROVIDER PICKER & FALLBACK ORDER */}
-                {settingsTab === 'keys' && (() => {
-                  const providerLabels: Record<string, string> = {
+                    {/* PROVIDER AUTH, PICKER & FALLBACK ORDER */}
+                    {(() => {
+                      const providerLabels: Record<string, string> = {
                     openrouter: 'OpenRouter',
                     nanogpt: 'NanoGPT',
                     ollama: 'Ollama (Local AI)',
@@ -4662,142 +4660,6 @@ export function CommandBar() {
                           </div>
                         )}
                       </div>
-
-                      {/* 2. Interactive Provider Picker Menu */}
-                      {showKeyPicker && (
-                        <div className="settings-section-card">
-                          <div className="settings-input-header" style={{ marginBottom: '6px' }}>
-                            <span style={{ fontWeight: 700, fontSize: '12.5px', color: '#f8fafc' }}>
-                              Choose How You Want to Connect a Key
-                            </span>
-                            <span className="settings-help-text">Click a block to launch auth or configure</span>
-                          </div>
-
-                          <div className="picker-group-label">
-                            <Sparkles size={12} style={{ color: '#4ade80' }} />
-                            <span>Instant 1-Click Automated Auth (No Copy-Pasting)</span>
-                          </div>
-                          <div className="provider-picker-grid">
-                            {/* OpenRouter Automated Block */}
-                            <button
-                              type="button"
-                              className={`provider-picker-block automated ${selectedKeyProvider === 'openrouter' ? 'active' : ''} ${openrouterApiKey ? 'connected' : ''}`}
-                              disabled={oauthLoadingProvider !== null}
-                              onClick={() => {
-                                setSelectedKeyProvider('openrouter');
-                                if (!openrouterApiKey) {
-                                  void handleStartOAuth('openrouter');
-                                }
-                              }}
-                            >
-                              <div className="picker-block-top">
-                                <strong>OpenRouter</strong>
-                                <span className={`auth-pill ${openrouterApiKey ? 'connected' : 'free'}`}>
-                                  {oauthLoadingProvider === 'openrouter'
-                                    ? 'Authorizing...'
-                                    : openrouterApiKey
-                                    ? 'Connected ✓'
-                                    : '1-Click Browser Auth'}
-                                </span>
-                              </div>
-                              <span className="picker-block-desc">
-                                {openrouterApiKey
-                                  ? 'Click to manage, test, or reconnect.'
-                                  : 'Click to open browser & sign in automatically (Free models included).'}
-                              </span>
-                            </button>
-
-                            {/* NanoGPT Automated Block */}
-                            <button
-                              type="button"
-                              className={`provider-picker-block automated ${selectedKeyProvider === 'nanogpt' ? 'active' : ''} ${nanogptApiKey ? 'connected' : ''}`}
-                              disabled={oauthLoadingProvider !== null}
-                              onClick={() => {
-                                setSelectedKeyProvider('nanogpt');
-                                if (!nanogptApiKey) {
-                                  void handleStartOAuth('nanogpt');
-                                }
-                              }}
-                            >
-                              <div className="picker-block-top">
-                                <strong>NanoGPT</strong>
-                                <span className={`auth-pill ${nanogptApiKey ? 'connected' : ''}`}>
-                                  {oauthLoadingProvider === 'nanogpt'
-                                    ? 'Authorizing...'
-                                    : nanogptApiKey
-                                    ? 'Connected ✓'
-                                    : '1-Click OAuth'}
-                                </span>
-                              </div>
-                              <span className="picker-block-desc">
-                                {nanogptApiKey
-                                  ? 'Click to manage, test, or reconnect.'
-                                  : 'Click to open browser & connect your NanoGPT account.'}
-                              </span>
-                            </button>
-
-                            {/* Ollama Auto-Detect Block */}
-                            <button
-                              type="button"
-                              className={`provider-picker-block automated ${selectedKeyProvider === 'ollama' ? 'active' : ''} ${ollamaDetection?.available ? 'connected' : ''}`}
-                              disabled={ollamaDetecting}
-                              onClick={() => {
-                                setSelectedKeyProvider('ollama');
-                                void handleDetectOllama(true);
-                              }}
-                            >
-                              <div className="picker-block-top">
-                                <strong>Ollama (Local)</strong>
-                                <span className={`auth-pill ${ollamaDetection?.available ? 'connected' : 'free'}`}>
-                                  {ollamaDetecting
-                                    ? 'Scanning...'
-                                    : ollamaDetection?.available
-                                    ? 'Installed ✓'
-                                    : 'Zero-Key Local AI'}
-                                </span>
-                              </div>
-                              <span className="picker-block-desc">
-                                {ollamaDetection?.available
-                                  ? `Local Ollama is installed (${ollamaDetection.models.length} model${ollamaDetection.models.length === 1 ? '' : 's'} ready). Click to connect.`
-                                  : 'Click to auto-detect local models on your PC — great offline fallback!'}
-                              </span>
-                            </button>
-                          </div>
-
-                          <div className="picker-group-label" style={{ marginTop: '12px' }}>
-                            <Key size={12} style={{ color: '#ff8b6a' }} />
-                            <span>Manual API Keys (With Step-by-Step Guide)</span>
-                          </div>
-                          <div className="provider-picker-grid">
-                            {([
-                              { id: 'gemini', title: 'Google Gemini', desc: 'Multimodal RAG, Search & Browser-Use' },
-                              { id: 'groq', title: 'Groq', desc: 'Ultra-fast Agent 1 clicking & vision' },
-                              { id: 'deepseek', title: 'DeepSeek', desc: 'Deep reasoning actuator routines' },
-                              { id: 'assemblyai', title: 'AssemblyAI', desc: 'Agent 3 real-time voice agent' },
-                              { id: 'sarvam', title: 'Sarvam AI', desc: 'Multilingual Indian voice STT/TTS' },
-                              { id: 'custom', title: 'Custom Endpoint', desc: 'Any OpenAI-compatible URL' },
-                            ] as const).map((item) => {
-                              const st = getProviderStatus(item.id);
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  className={`provider-picker-block ${selectedKeyProvider === item.id ? 'active' : ''} ${st.configured ? 'connected' : ''}`}
-                                  onClick={() => setSelectedKeyProvider(item.id)}
-                                >
-                                  <div className="picker-block-top">
-                                    <strong>{item.title}</strong>
-                                    <span className={`auth-pill ${st.configured ? 'connected' : ''}`}>
-                                      {st.label}
-                                    </span>
-                                  </div>
-                                  <span className="picker-block-desc">{item.desc}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
 
                       {/* 3. Focused Provider Setup Card */}
                       <div className="settings-section-card settings-key-card">
@@ -5361,6 +5223,8 @@ export function CommandBar() {
                     </>
                   );
                 })()}
+                </>
+                )}
 
                 {/* TAB 3: MOBILE COMPANION */}
                 {settingsTab === 'mobile' && (

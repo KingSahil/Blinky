@@ -922,11 +922,37 @@ fn ensure_env_file(root: &Path) {
 fn read_env_file(root: &PathBuf) -> Vec<(String, String)> {
     ensure_env_file(root);
     let env_path = root.join(".env");
-    let Ok(contents) = std::fs::read_to_string(env_path) else {
-        return Vec::new();
-    };
+    let mut map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
-    contents.lines().filter_map(parse_env_line).collect()
+    // 1. Load base .env values once at startup
+    if let Ok(contents) = std::fs::read_to_string(env_path) {
+        for line in contents.lines() {
+            if let Some((k, v)) = parse_env_line(line) {
+                map.insert(k, v);
+            }
+        }
+    }
+
+    // 2. Overlay persistent settings from blinky_settings.json (if present)
+    let json_path = root.join("blinky_settings.json");
+    if json_path.exists() {
+        if let Ok(contents) = std::fs::read_to_string(json_path) {
+            if let Ok(json_map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&contents) {
+                for (k, v) in json_map {
+                    if let Some(val_str) = v.as_str() {
+                        map.insert(k, val_str.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Export to std::env for current process
+    for (k, v) in &map {
+        std::env::set_var(k, v);
+    }
+
+    map.into_iter().collect()
 }
 
 fn parse_env_line(line: &str) -> Option<(String, String)> {

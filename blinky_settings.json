@@ -1,0 +1,19 @@
+{
+  "ASSEMBLYAI_API_KEY": "",
+  "ASSEMBLY_AI_API_KEY": "",
+  "BLINKY_AI_PROVIDER": "ollama",
+  "BLINKY_CUSTOM_MODEL": "",
+  "BLINKY_CUSTOM_URL": "",
+  "BLINKY_OLLAMA_MODEL": "gemma4:e2b",
+  "BLINKY_OLLAMA_SECONDARY_MODEL": "Kumarvarun3834/vidya:latest",
+  "BLINKY_PROVIDER_ORDER": "ollama",
+  "BLINKY_SHORTCUT": "Space",
+  "BLINKY_VOICE_PROVIDER": "sarvam",
+  "CUSTOM_API_KEY": "",
+  "DEEPSEEK_API_KEY": "",
+  "GEMINI_API_KEY": "",
+  "GROQ_API_KEY": "",
+  "NANOGPT_API_KEY": "",
+  "OPENROUTER_API_KEY": "",
+  "SARVAM_API_KEY": ""
+}

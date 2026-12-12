@@ -229,40 +229,33 @@ pub fn build_authorize_url(
 }
 
 pub fn upsert_env_vars(root: &Path, updates: &[(&str, &str)]) -> Result<(), String> {
-    crate::ensure_env_file(root);
-    let env_path = root.join(".env");
-    let contents = std::fs::read_to_string(&env_path).unwrap_or_default();
-    let mut lines: Vec<String> = contents.lines().map(|s| s.to_string()).collect();
-    let mut found = vec![false; updates.len()];
-
-    for line in lines.iter_mut() {
-        let mut replacement = None;
-        for (idx, (key, val)) in updates.iter().enumerate() {
-            let prefix = format!("{key}=");
-            if line.trim().starts_with(&prefix) {
-                found[idx] = true;
-                replacement = Some(format!("{key}={val}"));
-                break;
-            }
-        }
-        if let Some(rep) = replacement {
-            *line = rep;
-        }
+    // 1. Update in-memory process environment variables instantly
+    for (key, val) in updates {
+        std::env::set_var(key, val);
     }
 
-    for (idx, (key, val)) in updates.iter().enumerate() {
-        if !found[idx] {
-            lines.push(format!("{key}={val}"));
-        }
-    }
-
-    let new_contents = if lines.is_empty() {
-        String::new()
+    // 2. Read existing settings JSON or start empty
+    let json_path = root.join("blinky_settings.json");
+    let mut map: serde_json::Map<String, serde_json::Value> = if json_path.exists() {
+        std::fs::read_to_string(&json_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
     } else {
-        lines.join("\n") + "\n"
+        serde_json::Map::new()
     };
-    std::fs::write(&env_path, new_contents)
-        .map_err(|err| format!("Failed to write .env file: {err}"))
+
+    // 3. Update settings keys
+    for (key, val) in updates {
+        map.insert(key.to_string(), serde_json::Value::String(val.to_string()));
+    }
+
+    // 4. Write to blinky_settings.json (avoids triggering Vite .env watcher)
+    if let Ok(contents) = serde_json::to_string_pretty(&map) {
+        let _ = std::fs::write(&json_path, contents);
+    }
+
+    Ok(())
 }
 
 pub async fn start_oauth_flow(
