@@ -17,13 +17,13 @@ DEFAULT_BASE_URL = "https://opencode.ai/zen/v1"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash-free"
 
 
-def ask_deepseek_text(prompt: str, max_tokens: int = 0) -> dict[str, Any]:
+def ask_deepseek_text(prompt: str, max_tokens: int = 0, model_override: str | None = None) -> dict[str, Any]:
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("DEEPSEEK_API_KEY is required when BLINKY_AI_PROVIDER=deepseek.")
 
     url = os.getenv("BLINKY_DEEPSEEK_URL", DEFAULT_BASE_URL).strip().rstrip("/")
-    model = os.getenv("BLINKY_DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL).strip() or DEFAULT_DEEPSEEK_MODEL
+    model = (model_override or "").strip() or os.getenv("BLINKY_DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL).strip() or DEFAULT_DEEPSEEK_MODEL
 
     try:
         response = requests.post(

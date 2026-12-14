@@ -22,8 +22,11 @@ captures and OCR boxes. Clicks go through cua-driver's `scope="desktop"` path.
 from __future__ import annotations
 
 import base64
+import os
+from pathlib import Path
 import platform
-from typing import Any
+import sys
+from typing import Any, Optional
 
 from utils.logging import get_logger
 
@@ -148,22 +151,115 @@ def list_windows() -> list[dict[str, Any]]:
     return []
 
 
-def list_apps() -> list[dict[str, Any]]:
-    backend = _cua_backend()
-    if backend is not None:
+def _ensure_platform_python_path(platform_dir: str) -> None:
+    root = Path(__file__).resolve().parents[3]
+    candidate = str(root / platform_dir / "python")
+    if Path(candidate).is_dir() and candidate not in sys.path:
+        sys.path.insert(0, candidate)
+
+
+def _windows_list_apps(*, include_running: bool = True, refresh: bool = False) -> list[dict[str, Any]]:
+    _ensure_platform_python_path("windows")
+    try:
+        from app_inventory import list_installed_apps  # type: ignore[import-not-found]
+
+        return list_installed_apps(include_running=include_running, refresh=refresh)
+    except Exception as exc:
+        LOGGER.warning("Windows app discovery failed: %s", exc)
+        return []
+
+
+def _macos_list_apps() -> list[dict[str, Any]]:
+    apps: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for base in (Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications"):
+        if not base.is_dir():
+            continue
         try:
-            return backend.list_apps()
+            for entry in sorted(base.iterdir()):
+                if entry.suffix.lower() != ".app":
+                    continue
+                name = entry.stem
+                key = name.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                apps.append(
+                    {
+                        "name": name,
+                        "app_id": str(entry),
+                        "desktop_id": name.lower(),
+                        "exec": str(entry),
+                        "startup_wm_class": name.lower(),
+                        "source": "native",
+                        "running": False,
+                    }
+                )
+        except OSError:
+            continue
+    return sorted(apps, key=lambda item: item["name"].lower())
+
+
+def _merge_windows_custom_apps(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ensure persisted custom/discovered Windows apps appear alongside CUA results."""
+    _ensure_platform_python_path("windows")
+    try:
+        from app_inventory import discover_apps_from_windows, load_custom_apps  # type: ignore[import-not-found]
+
+        discover_apps_from_windows()
+        custom = load_custom_apps(validate_exists=True)
+    except Exception:
+        return apps
+
+    if not custom:
+        return apps
+
+    seen_exec = {
+        os.path.normcase(str(a.get("exec") or "").strip())
+        for a in apps
+        if a.get("exec")
+    }
+    seen_names = {str(a.get("name") or "").strip().lower() for a in apps if a.get("name")}
+    merged = list(apps)
+    for item in custom:
+        ex = os.path.normcase(str(item.get("exec") or "").strip())
+        nm = str(item.get("name") or "").strip().lower()
+        if (ex and ex in seen_exec) or (nm and nm in seen_names):
+            continue
+        merged.append(item)
+        if ex:
+            seen_exec.add(ex)
+        if nm:
+            seen_names.add(nm)
+    return sorted(merged, key=lambda entry: str(entry.get("name") or "").lower())
+
+
+def list_apps(*, include_running: bool = True, refresh: bool = False) -> list[dict[str, Any]]:
+    backend = _cua_backend()
+    if backend is not None and not refresh:
+        try:
+            apps = backend.list_apps()
+            if apps:
+                if IS_WINDOWS:
+                    return _merge_windows_custom_apps(apps)
+                return apps
         except Exception as exc:
             LOGGER.warning("cua list_apps failed: %s", exc)
-            return []
 
     linux = _linux_module()
     if linux is not None:
         return linux.list_apps()
+
+    if IS_WINDOWS:
+        return _windows_list_apps(include_running=include_running, refresh=refresh)
+
+    if platform.system() == "Darwin":
+        return _macos_list_apps()
+
     return []
 
 
-def _resolve_target_window(app_name: str | None, backend: Any) -> Any | None:
+def _resolve_target_window(app_name: Optional[str], backend: Any) -> Optional[Any]:
     """Best window for an app name: substring match on process or title.
 
     Prefers windows that are actually actionable — a minimized window has no
@@ -191,9 +287,14 @@ def _resolve_target_window(app_name: str | None, backend: Any) -> Any | None:
     return next((w for w in windows if w.supported), None)
 
 
+def get_cua_backend():
+    """Return active cua-driver backend if available, else None."""
+    return _cua_backend()
+
+
 def get_app_state(
-    app_name: str | None = None,
-    target_pid: int | None = None,
+    app_name: Optional[str] = None,
+    target_pid: Optional[int] = None,
     include_screenshot: bool = False,
     max_nodes: int = 200,
     max_depth: int = 6,
@@ -218,7 +319,7 @@ def get_app_state(
 
     windows: list[dict[str, Any]] = []
     elements: list[dict[str, Any]] = []
-    degraded: dict[str, Any] | None = None
+    degraded: Optional[dict] = None
     try:
         all_windows = backend.list_windows()
         if app_name:
@@ -260,12 +361,12 @@ def get_app_state(
 
 
 def click_element(
-    index: int | None = None,
-    role: str | None = None,
-    name: str | None = None,
-    x: int | None = None,
-    y: int | None = None,
-    app_id: str | None = None,
+    index: Optional[int] = None,
+    role: Optional[str] = None,
+    name: Optional[str] = None,
+    x: Optional[int] = None,
+    y: Optional[int] = None,
+    app_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """Click at coordinates, by element index, or by matching a name.
 
@@ -447,7 +548,7 @@ def click_element(
     return _fail_result("click", f"No element, window or on-screen text matching '{name or index}'")
 
 
-def _match_element(name: str, elements: list[Any]) -> Any | None:
+def _match_element(name: str, elements: list[Any]) -> Optional[Any]:
     """Fuzzy-match a name against UIA elements, preferring actionable ones."""
     try:
         from utils.matching import find_best_match_with_score
@@ -515,7 +616,7 @@ def _match_element(name: str, elements: list[Any]) -> Any | None:
     return None
 
 
-def type_text(text: str, target_app: str | None = None) -> dict[str, Any]:
+def type_text(text: str, target_app: Optional[str] = None) -> dict[str, Any]:
     backend = _cua_backend()
     if backend is None:
         linux = _linux_module()
@@ -548,7 +649,7 @@ def type_text(text: str, target_app: str | None = None) -> dict[str, Any]:
         return _fail_result("type_text", str(exc))
 
 
-def press_key(key: str, target_app: str | None = None) -> dict[str, Any]:
+def press_key(key: str, target_app: Optional[str] = None) -> dict[str, Any]:
     backend = _cua_backend()
     if backend is None:
         linux = _linux_module()
@@ -597,7 +698,7 @@ def screenshot() -> dict[str, Any]:
         return _fail_result("screenshot", str(exc))
 
 
-def get_focused_window_bounds() -> dict[str, Any] | None:
+def get_focused_window_bounds() -> Optional[dict]:
     backend = _cua_backend()
     if backend is None:
         linux = _linux_module()
@@ -653,7 +754,12 @@ def get_client():
     """Compatibility no-op — kept so legacy callers don't break."""
 
     class _NoopClient:
-        def call_tool(self, name, arguments=None):
+        def __init__(self):
+            pass
+
+        @staticmethod
+        def call_tool(name, arguments=None):
+            del arguments
             return _fail_result(name, "MCP bridge removed; use the actuator directly")
 
         @property

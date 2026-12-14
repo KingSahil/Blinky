@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import QRCode from 'qrcode';
 import { linkCitationMarkers, preprocessMarkdown } from './lib/citations';
-import { runTutor, showOverlay, resizeCommandWindow, getSettings, saveSettings, resizeAndMoveCommandWindow, openUrl } from './lib/tauri';
+import { runTutor, showOverlay, resizeCommandWindow, getSettings, saveSettings, resizeAndMoveCommandWindow, openUrl, startOAuthPkce, openApiKeyGuide } from './lib/tauri';
 
 export function App() {
   const [question, setQuestion] = useState('');
@@ -648,16 +648,44 @@ export function App() {
         {showSettings && (
           <div ref={dropdownRef} className="command-settings-dropdown">
             <div className="dropdown-section">
+              <h4>Easy Auth</h4>
+              <div className="dropdown-options" style={{ gap: '6px' }}>
+                <button
+                  type="button"
+                  className="dropdown-option"
+                  onClick={() => void startOAuthPkce('openrouter').then(() => setProvider('openrouter')).catch(() => {})}
+                >
+                  <span>Sign in with OpenRouter</span>
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-option"
+                  onClick={() => void openApiKeyGuide()}
+                >
+                  <span>API Key Setup Guide (HTML)</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="dropdown-section">
               <h4>Change Model</h4>
               <div className="dropdown-options">
-                {(['groq', 'ollama', 'deepseek', 'mimo', 'custom'] as const).map((p) => (
+                {(['openrouter', 'nanogpt', 'groq', 'ollama', 'deepseek', 'mimo', 'custom'] as const).map((p) => (
                   <button
                     key={p}
                     type="button"
                     className={`dropdown-option ${provider.toLowerCase().trim() === p ? 'active' : ''}`}
                     onClick={() => updateProvider(p)}
                   >
-                    <span>{p === 'custom' ? 'Custom (OpenAI-compatible)' : p.charAt(0).toUpperCase() + p.slice(1)}</span>
+                    <span>
+                      {p === 'custom'
+                        ? 'Custom (OpenAI-compatible)'
+                        : p === 'openrouter'
+                        ? 'OpenRouter'
+                        : p === 'nanogpt'
+                        ? 'NanoGPT'
+                        : p.charAt(0).toUpperCase() + p.slice(1)}
+                    </span>
                     {provider.toLowerCase().trim() === p && <Check size={14} className="active-dot" />}
                   </button>
                 ))}

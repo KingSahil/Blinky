@@ -119,12 +119,12 @@ def ask_groq_vision(prompt: str, screenshot_path: Path) -> dict[str, Any]:
     return _validate_response(_parse_json(content))
 
 
-def ask_groq_text(prompt: str, max_tokens: int = 1024) -> dict[str, Any]:
+def ask_groq_text(prompt: str, max_tokens: int = 1024, model_override: str | None = None) -> dict[str, Any]:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is required when BLINKY_AI_PROVIDER=groq.")
 
-    model = _active_groq_model()
+    model = (model_override or "").strip() or _active_groq_model()
     groq_url = os.getenv("BLINKY_GROQ_URL", DEFAULT_GROQ_URL).strip() or DEFAULT_GROQ_URL
     prompt_str = prompt if isinstance(prompt, str) else json.dumps(prompt)
     prompt_str = _ensure_json_in_prompt(prompt_str)

@@ -29,7 +29,7 @@ Decide on the best intent category for the request, whether Blinky needs to insp
 
 Intents to choose from:
 0. `DESKTOP_REFS`: Control desktop apps using agent-desktop accessibility refs. Extract the task to "task". Use `BROWSER_USE` for website navigation and browser tasks; it uses agent-browser refs.
-1. `COMPUTER_USE`: The student wants to control their Windows or Linux desktop â€” open/list windows, click buttons, type text, press keys, or perform sequential actions on running applications (e.g. "type hello world", "list windows", "click the search box", "press Enter").
+1. `COMPUTER_USE`: The student wants to control their Windows or Linux desktop â€” open/list windows, read/list installed apps on the device, click buttons, type text, press keys, or perform sequential actions on running applications (e.g. "type hello world", "list windows", "list all apps on my device", "click the search box", "press Enter").
 2. `OPEN_APP`: The user explicitly requests to open, launch, or start a local desktop application (e.g. "open Spotify", "launch vscode", "start WhatsApp"). Extract the app name to "app_name".
    - Note: Do NOT classify web destinations, sites, or domains (e.g. YouTube, GitHub, Gmail, ChatGPT, or URLs) as `OPEN_APP`. Route those to `DESKTOP_AUTOMATION`.
 3. `MEDIA_PLAYBACK`: The user requests to play a song/artist/playlist, pause/stop/resume playback, seek (fast-forward or rewind), or skip to the next/previous track on Spotify or YouTube (e.g. "play blinding lights", "pause the music", "skip 1 minute in song", "go back 10 seconds", "next song", "prev track"). Extract the following parameters if applicable:

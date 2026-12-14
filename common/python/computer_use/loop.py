@@ -41,7 +41,15 @@ def _get_app_inventory() -> list[str]:
     def _collect():
         global _APP_INVENTORY
         try:
-            from app_inventory import get_app_inventory
+            try:
+                from app_inventory import get_app_inventory
+            except ImportError:
+                from pathlib import Path
+                root = Path(__file__).resolve().parents[3]
+                plat_dir = str(root / ("windows" if platform.system() == "Windows" else "linux") / "python")
+                if os.path.isdir(plat_dir) and plat_dir not in sys.path:
+                    sys.path.insert(0, plat_dir)
+                from app_inventory import get_app_inventory
             apps = get_app_inventory()
             _APP_INVENTORY = apps
             result.extend(apps)
@@ -73,6 +81,7 @@ from .tools import (
     ToolResult,
     open_app_tool,
     open_folder_tool,
+    list_apps_tool,
     list_windows_tool,
     get_app_state_tool,
     click_element_tool,
@@ -85,6 +94,7 @@ from .tools import (
 TOOL_MAP = {
     "open_app": open_app_tool,
     "open_folder": open_folder_tool,
+    "list_apps": list_apps_tool,
     "list_windows": list_windows_tool,
     "get_app_state": get_app_state_tool,
     "click_element": click_element_tool,
@@ -121,6 +131,7 @@ def _describe_action(tool_name: str, args: dict[str, Any]) -> str:
     descriptions = {
         "open_app": f"Opening {args.get('app_name', 'app')}...",
         "open_folder": f"Opening {args.get('folder_path', args.get('path', 'folder'))} in File Explorer...",
+        "list_apps": "Reading installed apps on device...",
         "list_windows": "Looking at open windows...",
         "get_app_state": f"Inspecting {args.get('app_name', 'app')}...",
         "click_element": f"Clicking {args.get('name', 'element')}...",
@@ -138,6 +149,11 @@ def _essential_tool_schemas() -> list[dict]:
          "inputSchema": {"type": "object", "properties": {"app_name": {"type": "string"}}, "required": ["app_name"]}},
         {"name": "open_folder", "description": "Open a folder, directory, or File Explorer in Windows by path or name",
          "inputSchema": {"type": "object", "properties": {"folder_path": {"type": "string"}}, "required": ["folder_path"]}},
+        {"name": "list_apps", "description": "List all applications installed (and currently running) on this device. Cheap, no pixels.",
+         "inputSchema": {"type": "object", "properties": {
+             "query": {"type": "string", "description": "Optional substring to filter app names"},
+             "running_only": {"type": "boolean", "description": "If true, return only currently running apps"},
+         }}},
         {"name": "list_windows", "description": "List all open windows with titles and positions",
          "inputSchema": {"type": "object", "properties": {}}},
         # {"name": "get_app_state", "description": "Inspect an app's UI elements (buttons, fields, labels) — returns roles, names, positions",
@@ -405,6 +421,11 @@ def _call_tool(name: str, fn: Any, args: dict[str, Any]) -> ToolResult:
             )
         elif name == "open_app":
             return fn(app_name=args.get("app_name", ""))
+        elif name == "list_apps":
+            return fn(
+                query=args.get("query"),
+                running_only=bool(args.get("running_only", False)),
+            )
         elif name == "list_windows":
             return fn()
         elif name == "get_app_state":
@@ -553,8 +574,8 @@ def run_computer_use_loop(
                 _consecutive_same_tool = 1
                 _last_tool_name = tool_name
 
-            # Track inspection-only loops (list_windows, get_app_state, screenshot without action)
-            _inspection_tools = {"list_windows", "get_app_state", "screenshot"}
+            # Track inspection-only loops (list_apps, list_windows, get_app_state, screenshot without action)
+            _inspection_tools = {"list_apps", "list_windows", "get_app_state", "screenshot"}
             if tool_name in _inspection_tools:
                 _inspection_count += 1
                 LOGGER.info("Inspection count: %d (tool=%s)", _inspection_count, tool_name)

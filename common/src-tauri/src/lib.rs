@@ -1,5 +1,6 @@
 pub(crate) mod platform;
 mod file_transfer;
+mod oauth;
 mod tls_identity;
 mod transport;
 mod websocket;
@@ -488,6 +489,12 @@ struct BlinkySettings {
     assemblyai_api_key: String,
     groq_api_key: String,
     deepseek_api_key: String,
+    gemini_api_key: String,
+    openrouter_api_key: String,
+    nanogpt_api_key: String,
+    ollama_model: String,
+    ollama_secondary_model: String,
+    provider_order: String,
     custom_url: String,
     custom_model: String,
     custom_api_key: String,
@@ -505,6 +512,12 @@ async fn get_settings(app: AppHandle) -> Result<BlinkySettings, String> {
     let mut assemblyai_api_key = "".to_string();
     let mut groq_api_key = "".to_string();
     let mut deepseek_api_key = "".to_string();
+    let mut gemini_api_key = "".to_string();
+    let mut openrouter_api_key = "".to_string();
+    let mut nanogpt_api_key = "".to_string();
+    let mut ollama_model = "".to_string();
+    let mut ollama_secondary_model = "".to_string();
+    let mut provider_order = "".to_string();
     let mut custom_url = "".to_string();
     let mut custom_model = "".to_string();
     let mut custom_api_key = "".to_string();
@@ -524,6 +537,20 @@ async fn get_settings(app: AppHandle) -> Result<BlinkySettings, String> {
             groq_api_key = val;
         } else if key == "DEEPSEEK_API_KEY" {
             deepseek_api_key = val;
+        } else if key == "GEMINI_API_KEY" {
+            gemini_api_key = val;
+        } else if key == "GOOGLE_API_KEY" && gemini_api_key.is_empty() {
+            gemini_api_key = val;
+        } else if key == "OPENROUTER_API_KEY" {
+            openrouter_api_key = val;
+        } else if key == "NANOGPT_API_KEY" {
+            nanogpt_api_key = val;
+        } else if key == "BLINKY_OLLAMA_MODEL" {
+            ollama_model = val;
+        } else if key == "BLINKY_OLLAMA_SECONDARY_MODEL" {
+            ollama_secondary_model = val;
+        } else if key == "BLINKY_PROVIDER_ORDER" {
+            provider_order = val.to_lowercase();
         } else if key == "BLINKY_CUSTOM_URL" {
             custom_url = val;
         } else if key == "BLINKY_CUSTOM_MODEL" {
@@ -541,6 +568,12 @@ async fn get_settings(app: AppHandle) -> Result<BlinkySettings, String> {
         assemblyai_api_key,
         groq_api_key,
         deepseek_api_key,
+        gemini_api_key,
+        openrouter_api_key,
+        nanogpt_api_key,
+        ollama_model,
+        ollama_secondary_model,
+        provider_order,
         custom_url,
         custom_model,
         custom_api_key,
@@ -557,102 +590,83 @@ async fn save_settings(
     voice_provider: Option<String>,
     groq_api_key: String,
     deepseek_api_key: String,
+    gemini_api_key: Option<String>,
+    openrouter_api_key: Option<String>,
+    nanogpt_api_key: Option<String>,
+    ollama_model: Option<String>,
+    ollama_secondary_model: Option<String>,
+    provider_order: Option<String>,
     custom_url: String,
     custom_model: String,
     custom_api_key: String,
 ) -> Result<(), String> {
     let root = project_root(&app)?;
-    ensure_env_file(&root);
-    let env_path = root.join(".env");
-
-    let contents = std::fs::read_to_string(&env_path).unwrap_or_default();
-
-    let mut lines: Vec<String> = contents.lines().map(|s| s.to_string()).collect();
-    let mut provider_found = false;
-    let mut voice_provider_found = false;
-    let mut shortcut_found = false;
-    let mut sarvam_api_key_found = false;
-    let mut assemblyai_api_key_found = false;
-    let mut groq_api_key_found = false;
-    let mut deepseek_api_key_found = false;
-    let mut custom_url_found = false;
-    let mut custom_model_found = false;
-    let mut custom_api_key_found = false;
-
     let aai_key = assemblyai_api_key.unwrap_or_default();
     let v_provider = voice_provider.unwrap_or_else(|| "assemblyai".to_string());
 
-    for line in lines.iter_mut() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("BLINKY_AI_PROVIDER=") {
-            *line = format!("BLINKY_AI_PROVIDER={}", provider);
-            provider_found = true;
-        } else if trimmed.starts_with("BLINKY_VOICE_PROVIDER=") {
-            *line = format!("BLINKY_VOICE_PROVIDER={}", v_provider);
-            voice_provider_found = true;
-        } else if trimmed.starts_with("BLINKY_SHORTCUT=") {
-            *line = format!("BLINKY_SHORTCUT={}", shortcut);
-            shortcut_found = true;
-        } else if trimmed.starts_with("SARVAM_API_KEY=") {
-            *line = format!("SARVAM_API_KEY={}", sarvam_api_key);
-            sarvam_api_key_found = true;
-        } else if trimmed.starts_with("ASSEMBLY_AI_API_KEY=") || trimmed.starts_with("ASSEMBLYAI_API_KEY=") {
-            *line = format!("ASSEMBLY_AI_API_KEY={}", aai_key);
-            assemblyai_api_key_found = true;
-        } else if trimmed.starts_with("GROQ_API_KEY=") {
-            *line = format!("GROQ_API_KEY={}", groq_api_key);
-            groq_api_key_found = true;
-        } else if trimmed.starts_with("DEEPSEEK_API_KEY=") {
-            *line = format!("DEEPSEEK_API_KEY={}", deepseek_api_key);
-            deepseek_api_key_found = true;
-        } else if trimmed.starts_with("BLINKY_CUSTOM_URL=") {
-            *line = format!("BLINKY_CUSTOM_URL={}", custom_url);
-            custom_url_found = true;
-        } else if trimmed.starts_with("BLINKY_CUSTOM_MODEL=") {
-            *line = format!("BLINKY_CUSTOM_MODEL={}", custom_model);
-            custom_model_found = true;
-        } else if trimmed.starts_with("CUSTOM_API_KEY=") {
-            *line = format!("CUSTOM_API_KEY={}", custom_api_key);
-            custom_api_key_found = true;
-        }
+    let mut updates: Vec<(&str, &str)> = vec![
+        ("BLINKY_AI_PROVIDER", &provider),
+        ("BLINKY_VOICE_PROVIDER", &v_provider),
+        ("BLINKY_SHORTCUT", &shortcut),
+        ("SARVAM_API_KEY", &sarvam_api_key),
+        ("GROQ_API_KEY", &groq_api_key),
+        ("DEEPSEEK_API_KEY", &deepseek_api_key),
+        ("BLINKY_CUSTOM_URL", &custom_url),
+        ("BLINKY_CUSTOM_MODEL", &custom_model),
+        ("CUSTOM_API_KEY", &custom_api_key),
+    ];
+
+    updates.push(("ASSEMBLYAI_API_KEY", &aai_key));
+    updates.push(("ASSEMBLY_AI_API_KEY", &aai_key));
+    if let Some(ref gk) = gemini_api_key {
+        updates.push(("GEMINI_API_KEY", gk));
+    }
+    if let Some(ref ok) = openrouter_api_key {
+        updates.push(("OPENROUTER_API_KEY", ok));
+    }
+    if let Some(ref nk) = nanogpt_api_key {
+        updates.push(("NANOGPT_API_KEY", nk));
+    }
+    if let Some(ref om) = ollama_model {
+        updates.push(("BLINKY_OLLAMA_MODEL", om));
+    }
+    if let Some(ref osm) = ollama_secondary_model {
+        updates.push(("BLINKY_OLLAMA_SECONDARY_MODEL", osm));
+    }
+    if let Some(ref po) = provider_order {
+        updates.push(("BLINKY_PROVIDER_ORDER", po));
     }
 
-    if !provider_found {
-        lines.push(format!("BLINKY_AI_PROVIDER={}", provider));
-    }
-    if !voice_provider_found {
-        lines.push(format!("BLINKY_VOICE_PROVIDER={}", v_provider));
-    }
-    if !shortcut_found {
-        lines.push(format!("BLINKY_SHORTCUT={}", shortcut));
-    }
-    if !sarvam_api_key_found {
-        lines.push(format!("SARVAM_API_KEY={}", sarvam_api_key));
-    }
-    if !assemblyai_api_key_found && !aai_key.is_empty() {
-        lines.push(format!("ASSEMBLY_AI_API_KEY={}", aai_key));
-    }
-    if !groq_api_key_found {
-        lines.push(format!("GROQ_API_KEY={}", groq_api_key));
-    }
-    if !deepseek_api_key_found {
-        lines.push(format!("DEEPSEEK_API_KEY={}", deepseek_api_key));
-    }
-    if !custom_url_found {
-        lines.push(format!("BLINKY_CUSTOM_URL={}", custom_url));
-    }
-    if !custom_model_found {
-        lines.push(format!("BLINKY_CUSTOM_MODEL={}", custom_model));
-    }
-    if !custom_api_key_found {
-        lines.push(format!("CUSTOM_API_KEY={}", custom_api_key));
-    }
-
-    let new_contents = lines.join("\n") + "\n";
-    std::fs::write(&env_path, new_contents)
-        .map_err(|err| format!("Failed to write .env file: {err}"))?;
+    oauth::upsert_env_vars(&root, &updates)?;
 
     Ok(())
+}
+
+#[tauri::command]
+async fn start_oauth_pkce(app: AppHandle, provider: String) -> Result<oauth::OAuthResult, String> {
+    let root = project_root(&app)?;
+    oauth::start_oauth_flow(&app, &root, &provider).await
+}
+
+#[tauri::command]
+async fn sign_out_oauth(app: AppHandle, provider: String) -> Result<(), String> {
+    let root = project_root(&app)?;
+    oauth::sign_out_oauth_provider(&app, &root, &provider).await
+}
+
+#[tauri::command]
+async fn detect_local_ollama() -> Result<oauth::OllamaDetectionResult, String> {
+    Ok(oauth::detect_local_ollama().await)
+}
+
+#[tauri::command]
+async fn pull_ollama_model(model: String) -> Result<String, String> {
+    oauth::pull_ollama_model(model).await
+}
+
+#[tauri::command]
+async fn open_api_key_guide(section: Option<String>) -> Result<(), String> {
+    oauth::open_local_guide(section.as_deref()).await
 }
 
 #[allow(dead_code)]
@@ -908,11 +922,37 @@ fn ensure_env_file(root: &Path) {
 fn read_env_file(root: &PathBuf) -> Vec<(String, String)> {
     ensure_env_file(root);
     let env_path = root.join(".env");
-    let Ok(contents) = std::fs::read_to_string(env_path) else {
-        return Vec::new();
-    };
+    let mut map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
-    contents.lines().filter_map(parse_env_line).collect()
+    // 1. Load base .env values once at startup
+    if let Ok(contents) = std::fs::read_to_string(env_path) {
+        for line in contents.lines() {
+            if let Some((k, v)) = parse_env_line(line) {
+                map.insert(k, v);
+            }
+        }
+    }
+
+    // 2. Overlay persistent settings from blinky_settings.json (if present)
+    let json_path = root.join("blinky_settings.json");
+    if json_path.exists() {
+        if let Ok(contents) = std::fs::read_to_string(json_path) {
+            if let Ok(json_map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&contents) {
+                for (k, v) in json_map {
+                    if let Some(val_str) = v.as_str() {
+                        map.insert(k, val_str.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Export to std::env for current process
+    for (k, v) in &map {
+        std::env::set_var(k, v);
+    }
+
+    map.into_iter().collect()
 }
 
 fn parse_env_line(line: &str) -> Option<(String, String)> {
@@ -1335,6 +1375,11 @@ pub fn run() {
             set_command_window_size,
             get_settings,
             save_settings,
+            start_oauth_pkce,
+            sign_out_oauth,
+            detect_local_ollama,
+            pull_ollama_model,
+            open_api_key_guide,
             log_debug_message,
             pause_wake_word,
             resume_wake_word,

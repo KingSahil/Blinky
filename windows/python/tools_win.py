@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Any
+from typing import Any, Optional
 
 from utils.logging import get_logger
 
@@ -82,10 +82,12 @@ def open_app_tool_impl(app_name: str) -> ToolResult:
             },
         )
 
-    # Generic apps use the fast launcher, then Windows Search as a fallback.
+    # Generic apps use the fast launcher + unified app_inventory/custom_apps,
+    # then Windows Search as a final fallback when absent from local registries.
     try:
         from fast_app_launcher import launch_app_fast
-        success, message, metadata = launch_app_fast(app, timeout=0.5)
+        raw_or_normalized = app_name.strip() if ("\\" in app_name or "/" in app_name) else app
+        success, message, metadata = launch_app_fast(raw_or_normalized, timeout=0.5)
         elapsed_ms = (time.perf_counter() - start_time) * 1000
 
         if success:
@@ -95,16 +97,21 @@ def open_app_tool_impl(app_name: str) -> ToolResult:
             return ToolResult(True, "open_app", message, metadata)
         else:
             # Fast path failed, fall back to Windows Search
-            LOGGER.debug("Fast launcher failed for %s after %.1fms, trying Windows Search", app, elapsed_ms)
+            LOGGER.debug("Fast launcher missed %s after %.1fms, trying Windows Search", app, elapsed_ms)
     except Exception as exc:
         LOGGER.warning("Fast launcher threw exception for %s: %s, falling back", app, exc)
 
-    # Fallback: Windows Search (slower but more comprehensive)
+    # Fallback: Windows Search (slower but more comprehensive; only when absent from app list)
     from computer_use.tools import open_app_via_windows_search
     search_result = open_app_via_windows_search(app)
     elapsed_ms = (time.perf_counter() - start_time) * 1000
 
     if search_result.success:
+        try:
+            from app_inventory import discover_apps_from_windows
+            discover_apps_from_windows()
+        except Exception:
+            pass
         search_result.details["elapsed_ms"] = round(elapsed_ms, 1)
         search_result.details["fast_launcher_failed"] = True
         LOGGER.info("Windows Search fallback: opened %s in %.1fms", app, elapsed_ms)
@@ -159,9 +166,9 @@ def _wait_for_visible_store_window(timeout: float) -> bool:
     deadline = time.monotonic() + max(0.0, timeout)
     while time.monotonic() < deadline:
         try:
-            from computer_use.actuator import _cua_backend
+            from computer_use.actuator import get_cua_backend
 
-            backend = _cua_backend()
+            backend = get_cua_backend()
             if backend is not None:
                 windows = backend.list_windows()
                 store_windows = [
@@ -254,7 +261,7 @@ def open_app_via_windows_search_impl(app_name: str) -> ToolResult:
         return ToolResult(False, "open_app", f"I could not open {display_app_name(app_name, app_name)} from Windows Search.", {"app_name": app_name, "method": "windows_search_enter", "error": str(exc)})
 
 
-def find_windows_search_result_impl(app_name: str) -> dict[str, Any] | None:
+def find_windows_search_result_impl(app_name: str) -> Optional[dict]:
     try:
         from utils.matching import find_best_match
         from uia import get_visible_ui_text
@@ -266,7 +273,7 @@ def find_windows_search_result_impl(app_name: str) -> dict[str, Any] | None:
         return None
 
 
-def find_start_app_impl(app_name: str) -> dict[str, Any] | None:
+def find_start_app_impl(app_name: str) -> Optional[dict]:
     safe_query = normalize_app_name(app_name)
     if not safe_query:
         return None

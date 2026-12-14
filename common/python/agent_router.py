@@ -819,7 +819,10 @@ async def handle_request(line):
         if direct_result is not None:
             if direct_result.success or direct_result.tool in {"seek_spotify", "shortcut", "play_spotify", "play_youtube"}:
                 if direct_result.success:
-                    send_response(request_id, "success", data={"response": direct_result.message})
+                    payload = {"response": direct_result.message}
+                    if direct_result.tool in {"list_apps", "list_windows"} and isinstance(direct_result.details, dict):
+                        payload.update({"tool": direct_result.tool, **direct_result.details})
+                    send_response(request_id, "success", data=payload)
                 else:
                     send_response(request_id, "error", error={"code": "MEDIA_ACTION_FAILED", "message": direct_result.message, "details": ""})
                 return

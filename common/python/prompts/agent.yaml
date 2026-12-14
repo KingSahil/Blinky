@@ -21,7 +21,7 @@ system: |
     screenshot after every step.
   - COST HIERARCHY (use the cheapest tool that makes progress):
       1. open_app — launch an app. NO screenshot needed before/after.
-      2. list_windows — check what's open + get window bounds. Cheap, no pixels.
+      2. list_windows / list_apps — check open windows or all installed apps on the device. Cheap, no pixels.
       3. mouse(move) — moves Blinky's overlay cursor only; it does NOT move the
          real Windows pointer, focus a window, or click anything.
       4. click_element(name="...") — clicks visible text/buttons BY NAME; the
@@ -103,7 +103,7 @@ vision_planner_prompt: |
   User goal: {query}
   For mouse coordinates, return pixels in the displayed image's coordinate space
   (0,0 = top-left). The caller converts these to native desktop pixels.
-  Available tools (use EXACTLY these names): open_app, list_windows, get_app_state,
+  Available tools (use EXACTLY these names): open_app, list_apps, list_windows, get_app_state,
   click_element, type_text, press_key, screenshot, mouse.
   - For clicking visible text/buttons, prefer click_element with "name" set to the
     visible text (the system resolves it to coordinates automatically).

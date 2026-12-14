@@ -159,19 +159,21 @@ def ask_gemini_vision(
     prompt: str,
     image_input: str | Path | bytes | Image.Image,
     system_instruction: str | None = None,
+    allow_groq_fallback: bool = True,
 ) -> dict[str, Any]:
     """
     Analyzes an image with the best available vision model.
     Priority order:
-      1. Groq Vision (fast, reliable, works without Google API access)
-      2. Gemini Vision (fallback if Groq is unavailable or fails)
+      1. Groq Vision (fast, reliable, works without Google API access) when allow_groq_fallback=True
+      2. Gemini Vision
     """
     img_bytes, mime_type = _load_image(image_input)
 
     # 1. Try Groq Vision first (fast, reliable, no Google API needed)
-    result = _try_groq_vision(prompt, img_bytes)
-    if result:
-        return result
+    if allow_groq_fallback:
+        result = _try_groq_vision(prompt, img_bytes)
+        if result:
+            return result
 
     # 2. Try Gemini Vision
     result = _try_gemini_vision(prompt, img_bytes, mime_type)
@@ -187,6 +189,7 @@ def ask_gemini_vision(
 def ask_gemini_text(
     prompt: str,
     max_tokens: int = 1000,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """Queries Gemini text model with model fallback."""
     try:
@@ -194,7 +197,12 @@ def ask_gemini_text(
         client = _get_gemini_client()
         if client is None:
             raise RuntimeError("Gemini client not available. Set GEMINI_API_KEY in .env.")
-        for model_name in _get_candidate_models():
+        candidates = (
+            [model_override.strip()] + [m for m in _get_candidate_models() if m != model_override.strip()]
+            if (model_override or "").strip()
+            else _get_candidate_models()
+        )
+        for model_name in candidates:
             try:
                 resp = client.models.generate_content(
                     model=model_name,

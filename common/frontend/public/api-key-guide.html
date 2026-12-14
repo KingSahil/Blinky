@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blinky — Easy Auth & API Key Setup Guide</title>
+  <style>
+    :root {
+      --bg: #0b0d14;
+      --surface: #131724;
+      --surface-2: #191f30;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --ember: #ff5a36;
+      --ember-soft: rgba(255, 90, 54, 0.14);
+      --green: #4ade80;
+      --green-soft: rgba(74, 222, 128, 0.14);
+      --violet: #c084fc;
+      --violet-soft: rgba(192, 132, 252, 0.14);
+      --sky: #38bdf8;
+      --sky-soft: rgba(56, 189, 248, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top right, rgba(255, 90, 54, 0.12), transparent 40%),
+                  radial-gradient(circle at top left, rgba(56, 189, 248, 0.08), transparent 35%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 32px 20px 64px;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 30px;
+      margin-bottom: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 11px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .badge-ember { background: var(--ember-soft); color: #ff8b6a; border-color: rgba(255, 90, 54, 0.3); }
+    .badge-green { background: var(--green-soft); color: var(--green); border-color: rgba(74, 222, 128, 0.3); }
+    .badge-sky { background: var(--sky-soft); color: var(--sky); border-color: rgba(56, 189, 248, 0.3); }
+    .badge-violet { background: var(--violet-soft); color: var(--violet); border-color: rgba(192, 132, 252, 0.3); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(251, 191, 36, 0.3); }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 20px;
+    }
+
+    .search-box {
+      flex: 1;
+      min-width: 240px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    .search-box:focus {
+      border-color: var(--ember);
+    }
+
+    .quick-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+
+    .nav-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      transition: all 0.15s ease;
+    }
+
+    .nav-chip:hover {
+      border-color: var(--ember);
+      background: var(--ember-soft);
+    }
+
+    .callout {
+      background: linear-gradient(135deg, rgba(74, 222, 128, 0.1), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(74, 222, 128, 0.25);
+      border-radius: 14px;
+      padding: 18px 22px;
+      margin-bottom: 28px;
+    }
+
+    .callout h2 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      color: var(--green);
+    }
+
+    .callout p {
+      margin: 0;
+      font-size: 14px;
+      color: #cbd5e1;
+    }
+
+    .section-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 28px 0 14px;
+      font-weight: 700;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 24px;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .card.highlighted {
+      border-color: var(--ember);
+      box-shadow: 0 0 0 2px rgba(255, 90, 54, 0.25), 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .card-title-group h3 {
+      margin: 0 0 4px;
+      font-size: 19px;
+    }
+
+    .card-role {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .badges {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    ol.steps {
+      margin: 12px 0 16px;
+      padding-left: 20px;
+      color: #e2e8f0;
+      font-size: 14.5px;
+    }
+
+    ol.steps li {
+      margin-bottom: 7px;
+    }
+
+    code {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      color: #fda4af;
+    }
+
+    .card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--ember);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13.5px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      transition: opacity 0.15s ease;
+    }
+
+    .btn-link:hover {
+      opacity: 0.9;
+    }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .meta-note {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .faq {
+      margin-top: 34px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 24px;
+    }
+
+    .faq h3 {
+      margin: 0 0 12px;
+      font-size: 18px;
+    }
+
+    .faq-item {
+      margin-bottom: 14px;
+    }
+
+    .faq-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .faq-item strong {
+      display: block;
+      margin-bottom: 3px;
+      color: #f8fafc;
+      font-size: 14.5px;
+    }
+
+    .faq-item p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand-row">
+        <span class="badge badge-ember">Blinky Setup Guide • Works Offline</span>
+        <span class="badge badge-green">Hybrid Auth + BYOK</span>
+      </div>
+      <h1>Easy Sign-In &amp; API Key Guide</h1>
+      <p class="subtitle">
+        Blinky supports <strong>1-click sign-in</strong> on platforms with free OAuth, <strong>zero-key local AI</strong> via Ollama, and simple step-by-step links for providers that require a pasted API key.
+      </p>
+      <div class="toolbar">
+        <input
+          id="providerSearch"
+          class="search-box"
+          type="text"
+          aria-label="Search providers or features"
+          placeholder="Search provider or feature (e.g. free, voice, groq, gemini, openrouter)..."
+        />
+      </div>
+    </header>
+
+    <div class="quick-nav">
+      <a class="nav-chip" href="#openrouter">⚡ OpenRouter (1-Click Auth)</a>
+      <a class="nav-chip" href="#nanogpt">🔑 NanoGPT (1-Click Auth)</a>
+      <a class="nav-chip" href="#ollama">💻 Ollama (Free &amp; Local)</a>
+      <a class="nav-chip" href="#groq">🚀 Groq</a>
+      <a class="nav-chip" href="#gemini">🧠 Google Gemini</a>
+      <a class="nav-chip" href="#deepseek">🔍 DeepSeek</a>
+      <a class="nav-chip" href="#assemblyai">🎙️ AssemblyAI Voice</a>
+      <a class="nav-chip" href="#sarvam">🗣️ Sarvam AI Voice</a>
+    </div>
+
+    <div class="callout">
+      <h2>Want the easiest setup with zero manual key copying?</h2>
+      <p>
+        Open Blinky <strong>Settings → Credentials &amp; Auth</strong> and click <strong>Sign in with OpenRouter</strong> (or <strong>Connect Local Ollama</strong>). Your browser opens once, you click <em>Authorize</em>, and Blinky configures everything automatically — including free models!
+      </p>
+    </div>
+
+    <div class="section-title">1. Zero-Copy Built-In Auth &amp; Local Providers</div>
+    <div class="grid">
+      <article class="card" id="openrouter" data-keywords="openrouter oauth login free models sign in pkce vision chat">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>OpenRouter (1-Click Sign In)</h3>
+            <div class="card-role">Access 100+ models (Gemini, Llama, Qwen, DeepSeek) with a single login</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-green">1-Click OAuth Built In</span>
+            <span class="badge badge-sky">Free Tier Models Available</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>In Blinky Settings, go to <strong>Credentials &amp; Auth</strong> and click <strong>Sign in with OpenRouter</strong>.</li>
+          <li>Your browser will open <code>openrouter.ai</code>. Sign in with Google, GitHub, or Email (free account, no card required for <code>:free</code> models).</li>
+          <li>Click <strong>Authorize</strong>. Blinky receives your scoped key automatically and selects a free model to get you started.</li>
+          <li><em>Optional:</em> You can also create or revoke keys manually anytime from the OpenRouter Keys page below.</li>
+        </ol>
+        <div class="card-footer">
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a class="btn-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter Keys Dashboard →</a>
+            <a class="btn-link btn-secondary" href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noopener noreferrer">Browse Free Models</a>
+          </div>
+          <span class="meta-note">Key format: <code>sk-or-v1-...</code></span>
+        </div>
+      </article>
+
+      <article class="card" id="nanogpt" data-keywords="nanogpt oauth login sign in pkce pay as you go">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>NanoGPT (1-Click Sign In)</h3>
+            <div class="card-role">Pay-as-you-go multi-model endpoint with built-in OAuth PKCE</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-green">1-Click OAuth Built In</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>In Blinky Settings → <strong>Credentials &amp; Auth</strong>, click <strong>Sign in with NanoGPT</strong>.</li>
+          <li>Approve Blinky in your browser — no key copying required.</li>
+          <li>Blinky stores the generated key locally in your `.env` file and activates NanoGPT.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://nano-gpt.com/api" target="_blank" rel="noopener noreferrer">NanoGPT API &amp; Account →</a>
+          <span class="meta-note">Key format: <code>sk-nano-...</code></span>
+        </div>
+      </article>
+
+      <article class="card" id="ollama" data-keywords="ollama local offline free no key privacy">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>Ollama (100% Free &amp; Local on Your PC)</h3>
+            <div class="card-role">No account, no internet, and no API key required</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-green">No Key Needed</span>
+            <span class="badge badge-violet">Private &amp; Offline</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Download and install Ollama using the button below.</li>
+          <li>Open Command Prompt / Terminal and pull a model, for example: <code>ollama pull qwen2.5:7b</code> or <code>ollama pull gemma4:e4b</code>.</li>
+          <li>In Blinky Settings → <strong>Credentials &amp; Auth</strong>, click <strong>Auto-Detect Local Ollama</strong> to connect in one click.</li>
+        </ol>
+        <div class="card-footer">
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a class="btn-link" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">Download Ollama →</a>
+            <a class="btn-link btn-secondary" href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">Browse Models</a>
+          </div>
+          <span class="meta-note">Runs at <code>http://localhost:11434</code></span>
+        </div>
+      </article>
+    </div>
+
+    <div class="section-title">2. Manual API Key Providers (Step-by-Step)</div>
+    <p class="subtitle" style="margin-bottom: 16px;">
+      These providers do not offer a public 1-click OAuth login for third-party desktop apps yet, so you create a free/personal key once in their dashboard and paste it into Blinky.
+    </p>
+    <div class="grid">
+      <article class="card" id="groq" data-keywords="groq agent 1 actuator fast free llama qwen whisper">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>Groq (Recommended Fast Actuator + Whisper Fallback)</h3>
+            <div class="card-role">Powers ultra-fast UI clicking, screen guidance, and Whisper voice fallback</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-sky">Generous Free Tier</span>
+            <span class="badge badge-amber">Manual Paste</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Click <strong>Open Groq Console</strong> below and sign in with Google or GitHub (free).</li>
+          <li>In the left sidebar, click <strong>API Keys</strong> → <strong>Create API Key</strong>.</li>
+          <li>Give it any name (like <code>Blinky</code>), click <strong>Submit</strong>, and copy the key (starts with <code>gsk_</code>).</li>
+          <li>Paste it into Blinky Settings under <strong>Groq API Key</strong> and click <strong>Test ⚡</strong>.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Open Groq Console (API Keys) →</a>
+          <span class="meta-note">Key starts with <code>gsk_...</code></span>
+        </div>
+      </article>
+
+      <article class="card" id="gemini" data-keywords="google gemini aistudio rag notebook knowledge browser use free">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>Google Gemini (Knowledge Hub, RAG &amp; Browser-Use)</h3>
+            <div class="card-role">Powers Notebook document synthesis, multimodal understanding, and web agent</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-sky">Free Tier Available</span>
+            <span class="badge badge-amber">Manual Paste</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Click <strong>Open Google AI Studio</strong> below and sign in with your Google account.</li>
+          <li>Click <strong>Create API Key</strong> (choose any project or let it create a new one).</li>
+          <li>Copy the generated key (starts with <code>AIza</code>).</li>
+          <li>Paste it into Blinky Settings under <strong>Google Gemini API Key</strong> and click <strong>Test ⚡</strong>.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Open Google AI Studio →</a>
+          <span class="meta-note">Key starts with <code>AIza...</code></span>
+        </div>
+      </article>
+
+      <article class="card" id="deepseek" data-keywords="deepseek reasoning chat manual">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>DeepSeek</h3>
+            <div class="card-role">Low-cost deep reasoning and chat actuator backend</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-amber">Manual Paste</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Open the DeepSeek Platform link below and log in.</li>
+          <li>Navigate to <strong>API keys</strong> and click <strong>Create new API key</strong>.</li>
+          <li>Copy the key immediately (starts with <code>sk-</code>) and paste it into Blinky Settings.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">Open DeepSeek API Keys →</a>
+          <span class="meta-note">Key starts with <code>sk-...</code></span>
+        </div>
+      </article>
+
+      <article class="card" id="assemblyai" data-keywords="assemblyai voice stt speech microphone agent 3">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>AssemblyAI (Realtime Voice Agent)</h3>
+            <div class="card-role">Powers live conversational voice streaming (Agent 3)</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-sky">Free Starter Credits</span>
+            <span class="badge badge-amber">Manual Paste</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Click <strong>Open AssemblyAI Dashboard</strong> below and create a free account.</li>
+          <li>Your API key is visible right on the home dashboard (or under <strong>API Keys</strong>).</li>
+          <li>Copy the token and paste it into Blinky Settings under <strong>AssemblyAI API Key</strong>.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://www.assemblyai.com/app/api-keys" target="_blank" rel="noopener noreferrer">Open AssemblyAI Dashboard →</a>
+          <span class="meta-note">Tip: If left empty, Blinky can fall back to Groq Whisper for voice transcription.</span>
+        </div>
+      </article>
+
+      <article class="card" id="sarvam" data-keywords="sarvam voice indian hindi multilingual tts stt">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h3>Sarvam AI (Multilingual &amp; Indian Voice)</h3>
+            <div class="card-role">Powers Indian-accent speech recognition and natural voice playback</div>
+          </div>
+          <div class="badges">
+            <span class="badge badge-sky">Starter Credits</span>
+            <span class="badge badge-amber">Manual Paste</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Open the Sarvam AI Dashboard below and sign in.</li>
+          <li>Go to <strong>API Keys / Subscription Keys</strong> and create or copy your API key.</li>
+          <li>Paste it into Blinky Settings under <strong>Sarvam AI API Key</strong>.</li>
+        </ol>
+        <div class="card-footer">
+          <a class="btn-link" href="https://dashboard.sarvam.ai/" target="_blank" rel="noopener noreferrer">Open Sarvam Dashboard →</a>
+          <span class="meta-note">Header used: <code>api-subscription-key</code></span>
+        </div>
+      </article>
+    </div>
+
+    <section class="faq">
+      <h3>Quick Answers</h3>
+      <div class="faq-item">
+        <strong>Where are my keys stored?</strong>
+        <p>Your credentials stay locally on your own computer in Blinky's <code>.env</code> file (and encrypted in Android KeyStore if you pair your phone). Blinky never uploads your keys to any third-party server.</p>
+      </div>
+      <div class="faq-item">
+        <strong>Which option costs $0 to get started?</strong>
+        <p><strong>Sign in with OpenRouter</strong> (choose any <code>:free</code> model), <strong>Ollama</strong> (runs locally on your hardware), <strong>Groq</strong> free tier, and <strong>Google Gemini</strong> AI Studio free tier all cost nothing to try.</p>
+      </div>
+      <div class="faq-item">
+        <strong>Why doesn't every provider have a 1-click Sign-In button?</strong>
+        <p>Only platforms that support public OAuth PKCE key creation (like OpenRouter and NanoGPT) allow apps to log you in directly without storing secret server credentials. For the rest, this guide links directly to the exact key page so you can set it up in under a minute.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const cards = Array.from(document.querySelectorAll('.card'));
+      const searchInput = document.getElementById('providerSearch');
+
+      function applyHashHighlight() {
+        const id = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+        cards.forEach((card) => {
+          card.classList.toggle('highlighted', Boolean(id) && card.id.toLowerCase() === id);
+        });
+        if (id) {
+          const target = document.getElementById(id);
+          if (target) {
+            setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+          }
+        }
+      }
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => {
+          const q = searchInput.value.trim().toLowerCase();
+          cards.forEach((card) => {
+            const haystack = (card.textContent + ' ' + (card.getAttribute('data-keywords') || '')).toLowerCase();
+            card.style.display = !q || haystack.includes(q) ? '' : 'none';
+          });
+        });
+      }
+
+      window.addEventListener('hashchange', applyHashHighlight);
+      applyHashHighlight();
+    })();
+  </script>
+</body>
+</html>

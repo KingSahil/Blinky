@@ -80,38 +80,66 @@ def test_find_start_app_parses_powershell_json() -> None:
 
 
 def test_open_app_uses_start_apps_appid_on_windows() -> None:
+    from pathlib import Path
+    win_py = str(Path(__file__).resolve().parents[3] / "windows" / "python")
+    if win_py not in sys.path:
+        sys.path.insert(0, win_py)
+    import app_inventory
+    import fast_app_launcher
+
     with (
         patch("computer_use.tools.os.name", "nt"),
-        patch("computer_use.tools.find_start_app", return_value={"Name": "Notion", "AppID": "Notion.App!Notion"}),
-        patch("computer_use.tools.subprocess.Popen") as popen,
+        patch("fast_app_launcher.os.name", "nt"),
+        patch.object(fast_app_launcher._CACHE, "wait_ready", return_value=True),
+        patch.object(fast_app_launcher._CACHE, "protocols", {}),
+        patch.object(fast_app_launcher._CACHE, "known_paths", {}),
+        patch.object(fast_app_launcher._CACHE, "aliases", {}),
+        patch.object(app_inventory, "find_app_in_inventory", return_value=None),
+        patch.object(fast_app_launcher._CACHE, "find_start_app", return_value={"Name": "Notion", "AppID": "Notion.App!Notion"}),
+        patch("fast_app_launcher.subprocess.Popen") as popen,
         patch("computer_use.tools.time.sleep"),
     ):
         result = open_app_tool("Notion")
 
     assert result.success is True
     assert result.tool == "open_app"
-    popen.assert_called_once_with(["explorer.exe", "shell:AppsFolder\\Notion.App!Notion"])
+    popen.assert_called_once_with(["explorer.exe", "shell:AppsFolder\\Notion.App!Notion"], creationflags=0x08000000)
 
 
 def test_open_app_uses_protocol_before_start_apps() -> None:
+    from pathlib import Path
+    win_py = str(Path(__file__).resolve().parents[3] / "windows" / "python")
+    if win_py not in sys.path:
+        sys.path.insert(0, win_py)
+    import app_inventory
+    import fast_app_launcher
+
     with (
         patch("computer_use.tools.os.name", "nt"),
-        patch("computer_use.tools.os.startfile", create=True) as startfile,
-        patch("computer_use.tools.find_start_app", side_effect=AssertionError("StartApps should not run first")),
+        patch.object(fast_app_launcher._CACHE, "wait_ready", return_value=True),
+        patch.object(fast_app_launcher._CACHE, "protocols", {"edge": "microsoft-edge:"}),
+        patch("fast_app_launcher.os.startfile", create=True) as startfile,
+        patch.object(app_inventory, "find_app_in_inventory", side_effect=AssertionError("Inventory should not run first")),
+        patch.object(fast_app_launcher._CACHE, "find_start_app", side_effect=AssertionError("StartApps should not run first")),
         patch("computer_use.tools.time.sleep"),
     ):
         result = open_app_tool("Edge")
 
     assert result.success is True
-    assert result.details["method"] == "app_protocol"
+    assert result.details["method"] == "protocol"
     startfile.assert_called_once_with("microsoft-edge:")
 
 
 def test_open_app_uses_windows_search_as_last_fallback() -> None:
+    from pathlib import Path
+    win_py = str(Path(__file__).resolve().parents[3] / "windows" / "python")
+    if win_py not in sys.path:
+        sys.path.insert(0, win_py)
+    import fast_app_launcher
+
     with (
         patch("computer_use.tools.os.name", "nt"),
-        patch("computer_use.tools.os.startfile", side_effect=OSError("protocol unavailable"), create=True),
-        patch("computer_use.tools.find_start_app", return_value=None),
+        patch.object(fast_app_launcher, "launch_app_fast", return_value=(False, "Could not find whatsapp installed", {})),
         patch("computer_use.tools.open_app_via_windows_search") as search,
     ):
         search.return_value = ToolResult(True, "open_app", "Searched Windows and opened WhatsApp.", {"method": "windows_search_enter"})

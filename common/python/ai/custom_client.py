@@ -25,18 +25,43 @@ LOGGER = get_logger("blinky.custom")
 
 DEFAULT_BASE_URL = "https://opencode.ai/zen/v1"
 DEFAULT_CUSTOM_MODEL = "minimax-m3"
+DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = "google/gemini-2.0-flash-exp:free"
+DEFAULT_NANOGPT_URL = "https://nano-gpt.com/api/v1"
+DEFAULT_NANOGPT_MODEL = "gpt-4o-mini"
 
 
-def _config() -> tuple[str, str, str]:
-    """(base_url, api_key, model) from env, with sensible defaults.
-
-    Tolerates both forms of custom URL:
-      - base:     https://opencode.ai/zen/v1            (client appends /chat/completions)
-      - full:     https://opencode.ai/zen/v1/chat/completions  (normalized to base)
-    """
-    base_url = os.getenv("BLINKY_CUSTOM_URL", DEFAULT_BASE_URL).strip().rstrip("/")
+def _normalize_base_url(url: str) -> str:
+    base_url = url.strip().rstrip("/")
     if base_url.endswith("/chat/completions"):
         base_url = base_url[: -len("/chat/completions")].rstrip("/")
+    return base_url
+
+
+def _config(provider_override: str | None = None) -> tuple[str, str, str]:
+    """(base_url, api_key, model) from env, supporting openrouter, nanogpt, and custom."""
+    provider = (
+        provider_override if provider_override is not None else os.getenv("BLINKY_AI_PROVIDER", "")
+    ).strip().lower()
+    if provider == "openrouter":
+        base_url = _normalize_base_url(os.getenv("BLINKY_OPENROUTER_URL", DEFAULT_OPENROUTER_URL))
+        api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        model = (
+            os.getenv("BLINKY_OPENROUTER_MODEL", "").strip()
+            or DEFAULT_OPENROUTER_MODEL
+        )
+        return base_url, api_key, model
+
+    if provider == "nanogpt":
+        base_url = _normalize_base_url(os.getenv("BLINKY_NANOGPT_URL", DEFAULT_NANOGPT_URL))
+        api_key = os.getenv("NANOGPT_API_KEY", "").strip()
+        model = (
+            os.getenv("BLINKY_NANOGPT_MODEL", "").strip()
+            or DEFAULT_NANOGPT_MODEL
+        )
+        return base_url, api_key, model
+
+    base_url = _normalize_base_url(os.getenv("BLINKY_CUSTOM_URL", DEFAULT_BASE_URL))
     api_key = os.getenv("CUSTOM_API_KEY", "").strip()
     model = os.getenv("BLINKY_CUSTOM_MODEL", "").strip() or DEFAULT_CUSTOM_MODEL
     return base_url, api_key, model
@@ -83,6 +108,9 @@ def _post(
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if "openrouter.ai" in base_url:
+        headers.setdefault("HTTP-Referer", "https://blinky.app")
+        headers.setdefault("X-Title", "Blinky")
 
     url = f"{base_url}/chat/completions"
     try:
@@ -224,9 +252,16 @@ def _find_json_object(text: str) -> str | None:
     return None
 
 
-def ask_custom_text(prompt: str, max_tokens: int = 1024) -> dict[str, Any]:
+def ask_custom_text(
+    prompt: str,
+    max_tokens: int = 1024,
+    provider_override: str | None = None,
+    model_override: str | None = None,
+) -> dict[str, Any]:
     """Send a text prompt to the configured provider and return its JSON result."""
-    base_url, api_key, model = _config()
+    base_url, api_key, model = _config(provider_override=provider_override)
+    if (model_override or "").strip():
+        model = model_override.strip()
     payload = {
         "model": model,
         "temperature": 0.1,
@@ -237,9 +272,14 @@ def ask_custom_text(prompt: str, max_tokens: int = 1024) -> dict[str, Any]:
     return _parse_json(_extract_content(body))
 
 
-def ask_custom_vision(prompt: str, screenshot_path: Path, max_tokens: int = 2048) -> dict[str, Any]:
+def ask_custom_vision(
+    prompt: str,
+    screenshot_path: Path,
+    max_tokens: int = 2048,
+    provider_override: str | None = None,
+) -> dict[str, Any]:
     """Send a screenshot prompt to the configured provider and return JSON."""
-    base_url, api_key, model = _config()
+    base_url, api_key, model = _config(provider_override=provider_override)
     payload = {
         "model": model,
         "temperature": 0.1,
@@ -250,10 +290,10 @@ def ask_custom_vision(prompt: str, screenshot_path: Path, max_tokens: int = 2048
     return _parse_json(_extract_content(body))
 
 
-def has_vision_capability() -> bool:
+def has_vision_capability(provider_override: str | None = None) -> bool:
     """Vision depends on the configured model; report True so the caller
     attempts multimodal and degrades gracefully if the endpoint rejects it."""
-    _, _, model = _config()
+    _, _, model = _config(provider_override=provider_override)
     model_lower = model.lower()
     # Known text-only families on Zen/Go
     text_only_hints = ("deepseek", "mimo", "hy3", "text")

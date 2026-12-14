@@ -1522,6 +1522,97 @@ def list_windows_tool() -> ToolResult:
         return ToolResult(False, "list_windows", str(e), {})
 
 
+def list_apps_tool(
+    query: str | None = None,
+    running_only: bool = False,
+    refresh: bool = False,
+) -> ToolResult:
+    """List installed (and optionally currently running) apps on this device."""
+    try:
+        from computer_use.actuator import backend_name, list_apps, list_windows
+
+        try:
+            apps = list_apps(include_running=True, refresh=refresh) if refresh else list_apps()
+        except TypeError:
+            apps = list_apps()
+
+        apps = [dict(app) for app in apps if isinstance(app, dict)]
+
+        if running_only:
+            has_running_flag = any(bool(app.get("running")) for app in apps)
+            if not has_running_flag:
+                try:
+                    windows = list_windows()
+                except Exception:
+                    windows = []
+                running_procs = {
+                    str(w.get("process") or w.get("app_id") or "").lower().removesuffix(".exe")
+                    for w in windows
+                    if isinstance(w, dict)
+                } - {""}
+                for app in apps:
+                    wm = str(app.get("startup_wm_class") or "").lower().removesuffix(".exe")
+                    did = str(app.get("desktop_id") or "").lower().removesuffix(".exe")
+                    name_low = str(app.get("name") or "").lower()
+                    if (wm and wm in running_procs) or (did and did in running_procs) or (name_low and name_low in running_procs):
+                        app["running"] = True
+            apps = [app for app in apps if app.get("running")]
+
+        cleaned_query = (query or "").strip().lower()
+        if cleaned_query:
+            filtered = []
+            for app in apps:
+                haystack = " ".join(
+                    str(app.get(k) or "")
+                    for k in ("name", "desktop_id", "app_id", "startup_wm_class", "exec")
+                ).lower()
+                if cleaned_query in haystack:
+                    filtered.append(app)
+            apps = filtered
+
+        if not apps:
+            if cleaned_query:
+                msg = f"No installed apps matching '{query.strip()}' were found on this device."
+            elif running_only:
+                msg = "No running apps were found on this device."
+            else:
+                msg = "No installed apps were found on this device."
+        else:
+            scope = "running " if running_only else ""
+            filter_note = f" matching '{query.strip()}'" if cleaned_query else ""
+            header = f"Found {len(apps)} {scope}app(s) on this device{filter_note}:"
+            max_display = 250
+            lines = []
+            for app in apps[:max_display]:
+                name = str(app.get("name") or app.get("desktop_id") or app.get("app_id") or "Unknown")
+                suffix = " (running)" if app.get("running") and not running_only else ""
+                lines.append(f"- {name}{suffix}")
+            if len(apps) > max_display:
+                lines.append(f"... and {len(apps) - max_display} more.")
+            msg = header + "\n" + "\n".join(lines)
+
+        try:
+            active_backend = backend_name()
+        except Exception:
+            active_backend = "native"
+
+        return ToolResult(
+            True,
+            "list_apps",
+            msg,
+            {
+                "apps": apps,
+                "count": len(apps),
+                "running_only": running_only,
+                "query": query or "",
+                "backend": active_backend,
+            },
+        )
+    except Exception as e:
+        LOGGER.exception("list_apps_tool failed")
+        return ToolResult(False, "list_apps", str(e), {})
+
+
 def get_app_state_tool(app_name: str) -> ToolResult:
     if (err := _backend_error("get_app_state")) is not None:
         return err

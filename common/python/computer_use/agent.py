@@ -2,7 +2,7 @@ import logging
 import platform
 import re
 import time
-from typing import Any
+from typing import Any, Optional
 
 from . import tools
 from .tools import (
@@ -19,6 +19,7 @@ from .tools import (
     play_spotify_track_tool,
     play_youtube_video_tool,
     seek_spotify_tool,
+    list_apps_tool,
     list_windows_tool,
     get_app_state_tool,
 )
@@ -70,6 +71,11 @@ OPEN_APP_RE = re.compile(
     re.IGNORECASE,
 )
 
+OPEN_EXE_PATH_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:open|launch|start|run)\s+\"?(?P<path>(?:[a-zA-Z]:[\\/]|/)[^\"<>|\r\n]+\.(?:exe|lnk))\"?\s*$",
+    re.IGNORECASE,
+)
+
 OPEN_AND_TYPE_RE = re.compile(
     r"^\s*(?:open|launch|start)\s+(?:the\s+)?(?P<app>[a-zA-Z0-9 .+_-]{2,60}?)(?:\s+(?:app|application))?\s*(?:and|then|,)\s*(?:type|write|enter|input)\s+(?:the\s+(?:text|words?)\s+)?(?P<text>.+?)(?:\s+(?:in|into|on)\s+it)?\s*$",
     re.IGNORECASE,
@@ -113,8 +119,24 @@ PREV_TRACK_RE = re.compile(
 )
 
 
+LIST_APPS_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
+    r"(?:"
+    r"(?:list|show(?:\s+me)?|enumerate|get|read|fetch|scan|check)\s+"
+    r"(?:all\s+)?(?:the\s+)?(?:currently\s+)?(?:(?P<running1>running|open|active)\s+|installed\s+)?(?:desktop\s+)?(?:apps|applications|programs)"
+    r"(?:\s+(?:currently|installed|available|present))*(?:\s+on\s+(?:this\s+|the\s+|my\s+)?(?:device|pc|computer|desktop|machine|system|windows|linux|mac|macos))?(?:\s+(?:installed|currently))*"
+    r"|"
+    r"what(?:\s+are|\s+all)?\s+(?:the\s+)?(?:currently\s+)?(?:(?P<running2>running|open|active)\s+|installed\s+)?(?:desktop\s+)?(?:apps|applications|programs)"
+    r"(?:\s+are)?(?:\s+(?:currently|(?P<running3>running|open|active)|installed|available|present))*"
+    r"(?:\s+on\s+(?:this\s+|the\s+|my\s+)?(?:device|pc|computer|desktop|machine|system|windows|linux|mac|macos))?(?:\s+(?:installed|currently))*"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
 LIST_WINDOWS_RE = re.compile(
-    r"^\s*(?:list|show|enumerate|what)\s+(?:windows|apps|applications|desktop apps|open windows)\s*$",
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
+    r"(?:list|show(?:\s+me)?|enumerate|get|read|what(?:\s+are|'s|\s+is)?)\s+(?:all\s+)?(?:the\s+)?(?:currently\s+)?(?:open\s+)?windows"
+    r"(?:\s+(?:are|currently|open))*(?:\s+on\s+(?:this\s+|the\s+|my\s+)?(?:device|pc|computer|desktop|windows|linux|system))?(?:\s+(?:open|currently))*\s*$",
     re.IGNORECASE,
 )
 
@@ -161,6 +183,30 @@ def is_web_destination(app_name: str) -> bool:
     return name_lower in WEB_DESTINATION_NAMES
 
 
+def _is_inventory_app(app_name: str) -> bool:
+    """Return True if `app_name` matches a known installed or custom Windows app."""
+    if platform.system() != "Windows":
+        return False
+    cleaned = " ".join(str(app_name or "").strip().split())
+    if not cleaned:
+        return False
+    # Never treat compound action phrases ("chrome and search foo") as a single app name
+    if re.search(r"\b(?:and\s+then|and|then)\s+(?:search|find|click|type|write|enter|play|open|close|press)\b", cleaned, re.I):
+        return False
+    try:
+        from pathlib import Path
+        import sys
+
+        win_py = str(Path(__file__).resolve().parents[3] / "windows" / "python")
+        if win_py not in sys.path:
+            sys.path.insert(0, win_py)
+        from app_inventory import find_app_in_inventory  # type: ignore[import-not-found]
+
+        return find_app_in_inventory(cleaned, refresh_on_miss=False) is not None
+    except Exception:
+        return False
+
+
 def looks_like_app_name(app_name: str) -> bool:
     name_lower = app_name.lower().strip()
     if re.match(r"^cell\s+[a-zA-Z]{1,3}\d+$", name_lower):
@@ -170,6 +216,8 @@ def looks_like_app_name(app_name: str) -> bool:
         return False
     if name_lower in {"screen", "my screen", "the screen", "this screen", "current screen", "desktop", "display"} or any(w in {"screen", "display"} for w in words):
         return False
+    if _is_inventory_app(app_name):
+        return True
     if len(words) > 3:
         known_long_apps = {"visual studio code", "windows media player", "mail and calendar"}
         if name_lower not in known_long_apps:
@@ -209,7 +257,7 @@ def handle_media_playback_action(extracted_params: dict, query: str) -> ToolResu
             return _get_tool("play_spotify_track_tool")(song) if song else _get_tool("play_spotify_track_tool")(query)
 
 
-def try_run_agent_action(question: str, observation: dict[str, Any] | None = None) -> ToolResult | None:
+def try_run_agent_action(question: str, observation: Optional[dict] = None) -> Optional[ToolResult]:
     question_cleaned = question.strip().rstrip("?.!,;:")
 
     # Fast Folder and File Explorer launcher (<15ms OS-level execution)
@@ -367,6 +415,12 @@ def try_run_agent_action(question: str, observation: dict[str, Any] | None = Non
                 {"app": app, "text": raw_text, "open": open_res.to_dict(), "type": type_res.to_dict()},
             )
 
+    exe_path_match = OPEN_EXE_PATH_RE.match(question_cleaned)
+    if exe_path_match:
+        exe_path = exe_path_match.group("path").strip()
+        if exe_path:
+            return _get_tool("open_app_tool")(exe_path)
+
     match = OPEN_APP_RE.match(question_cleaned)
     if match:
         app = cleanup_app_name(match.group("app"))
@@ -385,7 +439,15 @@ def try_run_agent_action(question: str, observation: dict[str, Any] | None = Non
 
     return None
 
-def _try_desktop_action(question: str) -> ToolResult | None:
+def _try_desktop_action(question: str) -> Optional[ToolResult]:
+    # List installed/running apps on device
+    apps_match = LIST_APPS_RE.match(question)
+    if apps_match:
+        running_only = bool(
+            apps_match.group("running1") or apps_match.group("running2") or apps_match.group("running3")
+        )
+        return _get_tool("list_apps_tool")(running_only=running_only)
+
     # List windows
     if LIST_WINDOWS_RE.match(question):
         return _get_tool("list_windows_tool")()
@@ -454,7 +516,7 @@ def cleanup_app_name(value: str) -> str:
     return text
 
 
-def wants_help_menu(question: str, observation: dict[str, Any] | None) -> bool:
+def wants_help_menu(question: str, observation: Optional[dict]) -> bool:
     normalized = question.lower()
     if not any(phrase in normalized for phrase in {"open help", "help menu", "open the help"}):
         return False

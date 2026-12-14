@@ -259,6 +259,64 @@ export async function pingModel(
       };
     }
 
+    if (prov === 'openrouter' || prov === 'nanogpt') {
+      const isOpenRouter = prov === 'openrouter';
+      const activeModel = model || (isOpenRouter ? 'google/gemini-2.0-flash-exp:free' : 'gpt-4o-mini');
+      if (!apiKey?.trim()) {
+        return {
+          ok: false,
+          provider: prov,
+          model: activeModel,
+          latency_ms: 0,
+          status_code: 401,
+          error: `Missing ${isOpenRouter ? 'OpenRouter' : 'NanoGPT'} API Key`,
+          details: `Please sign in with ${isOpenRouter ? 'OpenRouter' : 'NanoGPT'} or paste a key.`,
+        };
+      }
+      const url = isOpenRouter
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://nano-gpt.com/api/v1/chat/completions';
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        'Content-Type': 'application/json',
+      };
+      if (isOpenRouter) {
+        headers['HTTP-Referer'] = 'https://blinky.app';
+        headers['X-Title'] = 'Blinky';
+      }
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: activeModel,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+        }),
+      });
+      const latency = Date.now() - t0;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return {
+          ok: true,
+          provider: prov,
+          model: activeModel,
+          latency_ms: latency,
+          status_code: 200,
+          details: `Online (${latency}ms)`,
+        };
+      }
+      const errMsg = data?.error?.message || `HTTP ${res.status}`;
+      return {
+        ok: false,
+        provider: prov,
+        model: activeModel,
+        latency_ms: latency,
+        status_code: res.status,
+        error: errMsg,
+        details: errMsg,
+      };
+    }
+
     return {
       ok: false,
       provider: prov,
@@ -266,7 +324,7 @@ export async function pingModel(
       latency_ms: 0,
       status_code: 400,
       error: `Unsupported provider: ${provider}`,
-      details: 'Supported: groq, gemini, ollama, deepseek, custom',
+      details: 'Supported: groq, gemini, openrouter, nanogpt, ollama, deepseek, custom',
     };
   } catch (err: any) {
     return {

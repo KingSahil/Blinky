@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib
 import os
+from typing import Optional
 import psutil
 from utils.logging import get_logger
 
@@ -162,7 +164,7 @@ def get_ignored_overlay_rects() -> list[dict[str, int]]:
     return rects
 
 
-def get_target_window_element(window=None, target_pid: int | None = None):
+def get_target_window_element(window=None, target_pid: Optional[int] = None):
     if os.name != "nt":
         # Linux: return a lightweight window descriptor (hyprctl-backed).
         # Keeps the same call contract (`.process_id()` used by main.py) via a
@@ -193,14 +195,14 @@ class _LinuxWindowAdapter:
         return self._info.pid or 0
 
 
-def get_active_window(window=None, target_pid: int | None = None) -> dict:
+def get_active_window(window=None, target_pid: Optional[int] = None) -> dict:
     if os.name == "nt":
         return _get_active_window_win(window, target_pid)
     else:
         return _get_active_window_linux()
 
 
-def _get_active_window_win(window=None, target_pid: int | None = None) -> dict:
+def _get_active_window_win(window=None, target_pid: Optional[int] = None) -> dict:
     try:
         from window import _get_target_window_element_impl
         w = _get_target_window_element_impl(window=window, target_pid=target_pid)
@@ -213,6 +215,7 @@ def _get_active_window_win(window=None, target_pid: int | None = None) -> dict:
         return {
             "title": title,
             "process": process_name,
+            "pid": process_id,
             "supported": is_process_supported(process_name),
         }
     except Exception as exc:
@@ -237,9 +240,9 @@ def _get_active_window_linux() -> dict:
 
     # Fallback: legacy KWin/xdotool/xprop chain (kept until phase 7 cleanup)
     try:
-        from backend.vision import get_active_window_bounds
+        vision_mod = importlib.import_module("backend.vision")
 
-        bounds = get_active_window_bounds()
+        bounds = vision_mod.get_active_window_bounds()
         if bounds:
             return {
                 "title": bounds.get("title", ""),

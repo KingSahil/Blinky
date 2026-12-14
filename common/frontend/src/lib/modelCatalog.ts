@@ -4,6 +4,8 @@ export interface DynamicModelItem {
   desc?: string;
   badge?: string;
   isCustom?: boolean;
+  sizeGb?: string;
+  isInstalled?: boolean;
 }
 
 const DECOMMISSIONED_GROQ_MODELS = new Set([
@@ -33,11 +35,13 @@ export const DEFAULT_GEMINI_CATALOG: DynamicModelItem[] = [
 ];
 
 export const DEFAULT_OLLAMA_CATALOG: DynamicModelItem[] = [
-  { id: 'qwen2.5:7b', name: 'Qwen 2.5 7B', badge: 'Recommended', desc: 'Local instruction-following model' },
-  { id: 'llama3.2:latest', name: 'Llama 3.2', badge: 'Fast Local', desc: 'Lightweight local model' },
-  { id: 'deepseek-r1:8b', name: 'DeepSeek R1 8B', badge: 'Local Reasoning', desc: 'Local reasoning model' },
-  { id: 'mistral:latest', name: 'Mistral 7B', badge: 'Stable', desc: 'Fast general-purpose local model' },
-  { id: 'llava:latest', name: 'LLaVA', badge: 'Vision', desc: 'Local multimodal vision model' },
+  { id: 'gemma3:4b', name: 'gemma3:4b', badge: 'Fast Local', desc: '4.3B • 3.1 GB • Fast Triage & Vision', sizeGb: '3.1 GB', isInstalled: false },
+  { id: 'qwen3.5:9b', name: 'qwen3.5:9b', badge: 'High Knowledge', desc: '9.7B • 6.1 GB • Deep Reasoning & Code', sizeGb: '6.1 GB', isInstalled: false },
+  { id: 'qwen2.5:7b', name: 'qwen2.5:7b', badge: 'Recommended', desc: '7.6B • 4.7 GB • Fast Instruction & Code', sizeGb: '4.7 GB', isInstalled: false },
+  { id: 'llama3.2:latest', name: 'llama3.2:latest', badge: 'Fast Local', desc: '3.2B • 2.0 GB • Lightweight Local Model', sizeGb: '2.0 GB', isInstalled: false },
+  { id: 'deepseek-r1:8b', name: 'deepseek-r1:8b', badge: 'Local Reasoning', desc: '8.0B • 4.9 GB • Local Chain-of-Thought', sizeGb: '4.9 GB', isInstalled: false },
+  { id: 'mistral:latest', name: 'mistral:latest', badge: 'Stable', desc: '7.2B • 4.1 GB • Fast General-Purpose', sizeGb: '4.1 GB', isInstalled: false },
+  { id: 'llava:latest', name: 'llava:latest', badge: 'Vision', desc: '7.0B • 4.5 GB • Multimodal Vision Model', sizeGb: '4.5 GB', isInstalled: false },
 ];
 
 export const DEFAULT_DEEPSEEK_CATALOG: DynamicModelItem[] = [
@@ -47,6 +51,20 @@ export const DEFAULT_DEEPSEEK_CATALOG: DynamicModelItem[] = [
 
 export const DEFAULT_MIMO_CATALOG: DynamicModelItem[] = [
   { id: 'mimo-v1', name: 'Mimo v1', badge: 'Active', desc: 'Fast agent action model' },
+];
+
+export const DEFAULT_OPENROUTER_CATALOG: DynamicModelItem[] = [
+  { id: 'google/gemini-2.0-flash-exp:free', name: 'Gemini 2.0 Flash (Free)', badge: 'Free • Vision', desc: 'Free multimodal vision & reasoning on OpenRouter' },
+  { id: 'qwen/qwen2.5-vl-72b-instruct:free', name: 'Qwen 2.5 VL 72B (Free)', badge: 'Free • Vision', desc: 'Free vision-language model for UI actions' },
+  { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Llama 3.3 70B (Free)', badge: 'Free • Chat', desc: 'Fast free open-weight instruction model' },
+  { id: 'deepseek/deepseek-chat-v3-0324:free', name: 'DeepSeek V3 (Free)', badge: 'Free • Reasoning', desc: 'Free DeepSeek V3 endpoint via OpenRouter' },
+  { id: 'openai/gpt-4o-mini', name: 'GPT-4o Mini', badge: 'Paid • Fast', desc: 'Compact multimodal model via OpenRouter' },
+];
+
+export const DEFAULT_NANOGPT_CATALOG: DynamicModelItem[] = [
+  { id: 'gpt-4o-mini', name: 'GPT-4o Mini', badge: 'Fast Vision', desc: 'Fast multimodal model on NanoGPT' },
+  { id: 'deepseek-chat', name: 'DeepSeek V3', badge: 'Reasoning', desc: 'DeepSeek chat model via NanoGPT' },
+  { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', badge: 'Pro', desc: 'High-accuracy agent model via NanoGPT' },
 ];
 
 export async function fetchDynamicModels(
@@ -158,17 +176,39 @@ export async function fetchDynamicModels(
   if (prov === 'ollama') {
     try {
       const res = await fetch('http://localhost:11434/api/tags');
+      const installedModels: DynamicModelItem[] = [];
+      const installedIds = new Set<string>();
+
       if (res.ok) {
         const data = await res.json();
         const rawList = Array.isArray(data.models) ? data.models : [];
-        const models: DynamicModelItem[] = rawList.map((m: any) => ({
-          id: m.name || m.model,
-          name: m.name || m.model,
-          desc: `Local Ollama model (${Math.round((m.size || 0) / (1024 * 1024))} MB)`,
-          badge: 'Local',
-        }));
-        if (models.length > 0) return { models, isLive: true };
+        for (const m of rawList) {
+          const id = m.name || m.model;
+          if (!id) continue;
+          installedIds.add(id);
+          const sizeMb = Math.round((m.size || 0) / (1024 * 1024));
+          const sizeGbStr = m.size ? (m.size / (1024 * 1024 * 1024)).toFixed(1) + ' GB' : `${sizeMb} MB`;
+          const paramStr = m.details?.parameter_size ? `${m.details.parameter_size} • ` : '';
+          installedModels.push({
+            id,
+            name: id,
+            desc: `Installed • ${paramStr}${sizeGbStr}`,
+            badge: 'Installed ✓',
+            sizeGb: sizeGbStr,
+            isInstalled: true,
+          });
+        }
       }
+
+      // Merge popular downloadable models that are not installed yet
+      const availableDownloads = DEFAULT_OLLAMA_CATALOG.filter((m) => !installedIds.has(m.id)).map((m) => ({
+        ...m,
+        isInstalled: false,
+        badge: 'Available',
+      }));
+
+      const combined = [...installedModels, ...availableDownloads];
+      if (combined.length > 0) return { models: combined, isLive: installedModels.length > 0 };
     } catch {
       // Fallback
     }
@@ -204,6 +244,65 @@ export async function fetchDynamicModels(
   // 5. Mimo
   if (prov === 'mimo') {
     return { models: DEFAULT_MIMO_CATALOG, isLive: false };
+  }
+
+  // 5b. OpenRouter
+  if (prov === 'openrouter') {
+    try {
+      const headers: Record<string, string> = {};
+      if (apiKey?.trim()) headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      const res = await fetch('https://openrouter.ai/api/v1/models', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        const rawList = Array.isArray(data.data) ? data.data : [];
+        const models: DynamicModelItem[] = rawList
+          .filter((m: any) => m.id)
+          .map((m: any) => {
+            const id = String(m.id);
+            const isFree = id.endsWith(':free') || (m.pricing?.prompt === '0' && m.pricing?.completion === '0');
+            return {
+              id,
+              name: m.name || id,
+              desc: m.description ? String(m.description).slice(0, 85) : 'OpenRouter model',
+              badge: isFree ? 'Free' : 'OpenRouter',
+            };
+          });
+        models.sort((a, b) => {
+          const aScore = a.badge === 'Free' ? 10 : 1;
+          const bScore = b.badge === 'Free' ? 10 : 1;
+          return bScore - aScore;
+        });
+        if (models.length > 0) return { models, isLive: true };
+      }
+    } catch {
+      // Fallback
+    }
+    return { models: DEFAULT_OPENROUTER_CATALOG, isLive: false };
+  }
+
+  // 5c. NanoGPT
+  if (prov === 'nanogpt') {
+    try {
+      const headers: Record<string, string> = {};
+      if (apiKey?.trim()) headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      const res = await fetch('https://nano-gpt.com/api/v1/models', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        const rawList = Array.isArray(data.data) ? data.data : [];
+        const models: DynamicModelItem[] = rawList
+          .filter((m: any) => m.id)
+          .map((m: any) => ({
+            id: String(m.id),
+            name: m.name || String(m.id),
+            desc: 'NanoGPT model',
+            badge: 'NanoGPT',
+          }));
+        if (models.length > 0) return { models, isLive: true };
+      }
+    } catch {
+      // Fallback
+    }
+    return { models: DEFAULT_NANOGPT_CATALOG, isLive: false };
   }
 
   // 6. Custom OpenAI compatible

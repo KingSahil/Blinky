@@ -1,7 +1,7 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ArrowUp, Bot, Loader2, Minus, Sparkles, X, Settings, Check, Mic, Volume2, Globe, Square, QrCode, Paperclip, Film, Image as ImageIcon, Music, FileVideo, BookOpen, Cpu, Zap, Brain, Cloud, Wrench, Key, Smartphone, MessageSquare, Command, Palette, Info, Clock, Trash2, Plus, Search, ChevronDown, Edit3, RefreshCw, Sliders } from 'lucide-react';
+import { ArrowUp, ArrowDown, Bot, Loader2, Minus, Sparkles, X, Settings, Check, Mic, Volume2, Globe, Square, QrCode, Paperclip, Film, Image as ImageIcon, Music, FileVideo, BookOpen, Cpu, Zap, Brain, Cloud, Wrench, Key, Smartphone, MessageSquare, Command, Palette, Info, Clock, Trash2, Plus, Search, ChevronDown, Edit3, RefreshCw, Sliders, LogIn, LogOut, ExternalLink, HelpCircle, Download } from 'lucide-react';
 import { AnchorHTMLAttributes, FormEvent, useEffect, useRef, useState, cloneElement, isValidElement } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -15,7 +15,7 @@ import {
   shouldCompleteStepOnHighlightClick,
   shouldShowSummaryBubble,
 } from './lib/guidance';
-import { runTutor, cancelTutor, showOverlay, hideOverlay, resizeCommandWindow, setCommandWindowSize, getSettings, saveSettings, resizeAndMoveCommandWindow, clickElement, clickScreenPoint, openUrl, openFolder, typeText, scrollAtPoint, pauseWakeWord, resumeWakeWord, logDebugMessage, confirmRecipeSave, setAgentCursorVisibility, getSecureTransportInfo, getMobilePairingPayload, regenerateRemoteToken, openNotebookWindow } from './lib/tauri';
+import { runTutor, cancelTutor, showOverlay, hideOverlay, resizeCommandWindow, setCommandWindowSize, getSettings, saveSettings, resizeAndMoveCommandWindow, clickElement, clickScreenPoint, openUrl, openFolder, typeText, scrollAtPoint, pauseWakeWord, resumeWakeWord, logDebugMessage, confirmRecipeSave, setAgentCursorVisibility, getSecureTransportInfo, getMobilePairingPayload, regenerateRemoteToken, openNotebookWindow, startOAuthPkce, signOutOAuth, detectLocalOllama, pullOllamaModel, openApiKeyGuide } from './lib/tauri';
 
 import { linkCitationMarkers, preprocessMarkdown } from './lib/citations';
 import {
@@ -23,6 +23,7 @@ import {
   type DynamicModelItem,
   DEFAULT_GROQ_CATALOG,
   DEFAULT_GEMINI_CATALOG,
+  DEFAULT_OLLAMA_CATALOG,
 } from './lib/modelCatalog';
 import { getSarvamErrorMessage } from './lib/tts';
 import { SarvamSpeechToTextStream, SarvamTextToSpeechStream } from './lib/sarvamStream';
@@ -35,7 +36,7 @@ import {
 } from './lib/assemblyaiVoice';
 import { AdaptiveTransportManager } from './lib/adaptiveTransport';
 import type { TutorConversationMessage, TutorProgress, TutorResult } from './lib/types';
-import type { SecureTransportInfo, MobilePairingPayload } from './lib/tauri';
+import type { SecureTransportInfo, MobilePairingPayload, OllamaDetectionResult } from './lib/tauri';
 import { pingModel, type PingResult } from './lib/modelPing';
 import {
   listPcChatSessions,
@@ -275,12 +276,189 @@ export function CommandBar() {
   const assemblyaiAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const [groqApiKey, setGroqApiKey] = useState('');
   const [deepseekApiKey, setDeepseekApiKey] = useState('');
+  const [openrouterApiKey, setOpenrouterApiKey] = useState(
+    () => localStorage.getItem('blinky_openrouter_api_key') || ''
+  );
+  const [nanogptApiKey, setNanogptApiKey] = useState(
+    () => localStorage.getItem('blinky_nanogpt_api_key') || ''
+  );
+  const [ollamaModel, setOllamaModel] = useState('qwen2.5:1.5b');
+  const [ollamaSecondaryModel, setOllamaSecondaryModel] = useState(
+    () => localStorage.getItem('blinky_ollama_secondary_model') || 'qwen2.5:7b'
+  );
+  const [ollamaPullingModel, setOllamaPullingModel] = useState<string | null>(null);
+  const [providerOrder, setProviderOrder] = useState<string[]>([]);
+  const providerOrderRef = useRef<string[]>([]);
+  const [selectedKeyProvider, setSelectedKeyProvider] = useState<'openrouter' | 'nanogpt' | 'ollama' | 'gemini' | 'groq' | 'deepseek' | 'assemblyai' | 'sarvam' | 'custom'>('gemini');
+  const [showKeyPicker, setShowKeyPicker] = useState<boolean>(true);
   const [customUrl, setCustomUrl] = useState('');
   const [customModel, setCustomModel] = useState('');
   const [customApiKey, setCustomApiKey] = useState('');
+  const [oauthLoadingProvider, setOauthLoadingProvider] = useState<'openrouter' | 'nanogpt' | null>(null);
+  const [oauthNotice, setOauthNotice] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [ollamaDetecting, setOllamaDetecting] = useState(false);
+  const [ollamaDetection, setOllamaDetection] = useState<OllamaDetectionResult | null>(null);
   const [transportInfo, setTransportInfo] = useState<SecureTransportInfo | null>(null);
   const [pingTesting, setPingTesting] = useState(false);
   const [pingResult, setPingResult] = useState<PingResult | null>(null);
+
+  const FALLBACK_AI_PROVIDERS = ['openrouter', 'nanogpt', 'ollama', 'gemini', 'groq', 'deepseek', 'custom'] as const;
+
+  const isProviderConfiguredFromValues = (
+    provId: string,
+    vals: {
+      openrouterKey?: string;
+      nanogptKey?: string;
+      ollamaModelVal?: string;
+      ollamaAvailable?: boolean;
+      geminiKey?: string;
+      groqKey?: string;
+      deepseekKey?: string;
+      customUrlVal?: string;
+      customKeyVal?: string;
+    }
+  ): boolean => {
+    switch (provId) {
+      case 'openrouter':
+        return Boolean(vals.openrouterKey?.trim());
+      case 'nanogpt':
+        return Boolean(vals.nanogptKey?.trim());
+      case 'ollama':
+        return Boolean(vals.ollamaAvailable || vals.ollamaModelVal?.trim());
+      case 'gemini':
+        return Boolean(vals.geminiKey?.trim());
+      case 'groq':
+        return Boolean(vals.groqKey?.trim());
+      case 'deepseek':
+        return Boolean(vals.deepseekKey?.trim());
+      case 'custom':
+        return Boolean(vals.customUrlVal?.trim() || vals.customKeyVal?.trim());
+      default:
+        return false;
+    }
+  };
+
+  const deriveInitialProviderOrder = (s: {
+    provider?: string;
+    provider_order?: string;
+    openrouter_api_key?: string;
+    nanogpt_api_key?: string;
+    ollama_model?: string;
+    gemini_api_key?: string;
+    groq_api_key?: string;
+    deepseek_api_key?: string;
+    custom_url?: string;
+    custom_api_key?: string;
+  }): string[] => {
+    const rawOrder = (s.provider_order || '')
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter((item): item is string =>
+        Boolean(item) && (FALLBACK_AI_PROVIDERS as readonly string[]).includes(item)
+      );
+    if (rawOrder.length > 0) {
+      return Array.from(new Set(rawOrder));
+    }
+
+    const derived: string[] = [];
+    const vals = {
+      openrouterKey: s.openrouter_api_key,
+      nanogptKey: s.nanogpt_api_key,
+      ollamaModelVal: s.ollama_model,
+      geminiKey: s.gemini_api_key,
+      groqKey: s.groq_api_key,
+      deepseekKey: s.deepseek_api_key,
+      customUrlVal: s.custom_url,
+      customKeyVal: s.custom_api_key,
+    };
+    const primary = (s.provider || '').trim().toLowerCase();
+    if (primary && (FALLBACK_AI_PROVIDERS as readonly string[]).includes(primary) && isProviderConfiguredFromValues(primary, vals)) {
+      derived.push(primary);
+    }
+    for (const candidate of FALLBACK_AI_PROVIDERS) {
+      if (!derived.includes(candidate) && isProviderConfiguredFromValues(candidate, vals)) {
+        derived.push(candidate);
+      }
+    }
+    return derived;
+  };
+
+  const applyProviderOrder = async (
+    nextOrder: string[],
+    overridePrimary?: string,
+    persist = true,
+    keyOverrides?: { openrouterApiKey?: string; nanogptApiKey?: string }
+  ) => {
+    const deduped = Array.from(
+      new Set(
+        nextOrder
+          .map((item) => item.trim().toLowerCase())
+          .filter((item) => (FALLBACK_AI_PROVIDERS as readonly string[]).includes(item))
+      )
+    );
+    providerOrderRef.current = deduped;
+    setProviderOrder(deduped);
+
+    const nextPrimary = overridePrimary || deduped[0] || provider;
+    if (overridePrimary || (deduped.length > 0 && deduped[0] !== provider)) {
+      setProvider(nextPrimary);
+    }
+
+    if (persist) {
+      try {
+        await saveSettings(
+          nextPrimary,
+          shortcut,
+          sarvamApiKey,
+          groqApiKey,
+          deepseekApiKey,
+          customUrl,
+          customModel,
+          customApiKey,
+          assemblyaiApiKey,
+          voiceProvider,
+          geminiApiKey,
+          keyOverrides?.openrouterApiKey !== undefined ? keyOverrides.openrouterApiKey : openrouterApiKey,
+          keyOverrides?.nanogptApiKey !== undefined ? keyOverrides.nanogptApiKey : nanogptApiKey,
+          ollamaModel,
+          deduped.join(',')
+        );
+      } catch (err) {
+        console.error('Failed to save provider fallback order:', err);
+      }
+    }
+  };
+
+  const ensureProviderInOrder = (provId: string, makePrimary = false): string[] => {
+    const clean = provId.trim().toLowerCase();
+    const current = providerOrderRef.current;
+    let next: string[];
+    if (makePrimary) {
+      next = [clean, ...current.filter((p) => p !== clean)];
+    } else if (current.includes(clean)) {
+      next = current;
+    } else {
+      next = [...current, clean];
+    }
+    providerOrderRef.current = next;
+    setProviderOrder(next);
+    return next;
+  };
+
+  const moveProviderInOrder = (index: number, delta: -1 | 1) => {
+    const current = [...providerOrderRef.current];
+    const target = index + delta;
+    if (target < 0 || target >= current.length) return;
+    const [moved] = current.splice(index, 1);
+    current.splice(target, 0, moved);
+    applyProviderOrder(current, current[0]);
+  };
+
+  const removeProviderFromOrder = (provId: string) => {
+    const current = providerOrderRef.current.filter((p) => p !== provId);
+    const nextPrimary = current[0] || provider;
+    applyProviderOrder(current, nextPrimary);
+  };
 
   // Agent 1: Computer-Use / Actuator
   const [agent1Model, setAgent1Model] = useState<string>(() => {
@@ -296,10 +474,70 @@ export function CommandBar() {
   const updateAgent1Model = (newModel: string) => {
     const clean = newModel.trim();
     if (!clean) return;
+    const prov = provider.toLowerCase().trim();
     setAgent1Model(clean);
     localStorage.setItem('blinky_agent1_model', clean);
-    if (provider.toLowerCase().trim() === 'custom') {
+    localStorage.setItem(`blinky_model_${prov}`, clean);
+    if (prov === 'custom') {
       void updateCustomModel(clean);
+    } else if (prov === 'ollama') {
+      setOllamaModel(clean);
+      const nextOrder = ensureProviderInOrder('ollama', providerOrderRef.current.length === 0);
+      void saveSettings(
+        provider,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        clean,
+        nextOrder.join(',')
+      );
+    } else if (prov === 'openrouter') {
+      const nextOrder = ensureProviderInOrder('openrouter', providerOrderRef.current.length === 0);
+      void saveSettings(
+        provider,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
+      );
+    } else if (prov === 'nanogpt') {
+      const nextOrder = ensureProviderInOrder('nanogpt', providerOrderRef.current.length === 0);
+      void saveSettings(
+        provider,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
+      );
     }
   };
 
@@ -308,11 +546,24 @@ export function CommandBar() {
     gKey = groqApiKey,
     dKey = deepseekApiKey,
     cUrl = customUrl,
-    cKey = customApiKey
+    cKey = customApiKey,
+    orKey = openrouterApiKey,
+    ngKey = nanogptApiKey,
   ) => {
     const seq = ++agent1FetchSeqRef.current;
     setAgent1ModelsLoading(true);
-    const key = prov === 'groq' ? gKey : prov === 'deepseek' ? dKey : prov === 'custom' ? cKey : '';
+    const key =
+      prov === 'groq'
+        ? gKey
+        : prov === 'deepseek'
+        ? dKey
+        : prov === 'openrouter'
+        ? orKey
+        : prov === 'nanogpt'
+        ? ngKey
+        : prov === 'custom'
+        ? cKey
+        : '';
     try {
       const res = await fetchDynamicModels(prov, key, cUrl);
       if (seq === agent1FetchSeqRef.current && res.models && res.models.length > 0) {
@@ -331,6 +582,9 @@ export function CommandBar() {
   const [geminiModel, setGeminiModel] = useState<string>(() => {
     return localStorage.getItem('blinky_gemini_model') || 'gemini-2.5-flash';
   });
+  const [level2Provider, setLevel2Provider] = useState<string>(() => {
+    return localStorage.getItem('blinky_level2_provider') || 'gemini';
+  });
   const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
     return localStorage.getItem('blinky_gemini_api_key') || '';
   });
@@ -340,7 +594,14 @@ export function CommandBar() {
   const [geminiModelsList, setGeminiModelsList] = useState<DynamicModelItem[]>(DEFAULT_GEMINI_CATALOG);
   const [geminiModelsLoading, setGeminiModelsLoading] = useState<boolean>(false);
   const geminiFetchSeqRef = useRef<number>(0);
-  const [settingsTab, setSettingsTab] = useState<'agents' | 'keys' | 'mobile' | 'shortcuts' | 'about'>('agents');
+  const [settingsTab, setSettingsTab] = useState<'ai' | 'mobile' | 'shortcuts' | 'about'>('ai');
+
+  const updateLevel2Provider = (newProv: string) => {
+    const clean = newProv.toLowerCase().trim();
+    setLevel2Provider(clean);
+    localStorage.setItem('blinky_level2_provider', clean);
+    void refreshGeminiModels(clean);
+  };
 
   const updateGeminiModel = (newModel: string) => {
     const clean = newModel.trim();
@@ -352,6 +613,30 @@ export function CommandBar() {
   const updateGeminiApiKey = (newKey: string) => {
     setGeminiApiKey(newKey);
     localStorage.setItem('blinky_gemini_api_key', newKey);
+    const nextOrder = newKey.trim().length > 4
+      ? ensureProviderInOrder('gemini', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
+    if (nextOrder.length > 0 && nextPrimary !== provider && nextOrder[0] === 'gemini') {
+      setProvider('gemini');
+    }
+    void saveSettings(
+      nextPrimary,
+      shortcut,
+      sarvamApiKey,
+      groqApiKey,
+      deepseekApiKey,
+      customUrl,
+      customModel,
+      customApiKey,
+      assemblyaiApiKey,
+      voiceProvider,
+      newKey,
+      openrouterApiKey,
+      nanogptApiKey,
+      ollamaModel,
+      nextOrder.join(',')
+    ).catch((err) => console.error('Failed to save Gemini API key to .env:', err));
     if (newKey.trim().length > 10) {
       void refreshGeminiModels(newKey);
     }
@@ -436,6 +721,17 @@ export function CommandBar() {
         }
         if (s.groq_api_key) setGroqApiKey(s.groq_api_key);
         if (s.deepseek_api_key) setDeepseekApiKey(s.deepseek_api_key);
+        if (s.gemini_api_key) {
+          setGeminiApiKey(s.gemini_api_key);
+          localStorage.setItem('blinky_gemini_api_key', s.gemini_api_key);
+        }
+        if (s.openrouter_api_key) setOpenrouterApiKey(s.openrouter_api_key);
+        if (s.nanogpt_api_key) setNanogptApiKey(s.nanogpt_api_key);
+        if (s.ollama_model) setOllamaModel(s.ollama_model);
+        if (s.ollama_secondary_model) {
+          setOllamaSecondaryModel(s.ollama_secondary_model);
+          localStorage.setItem('blinky_ollama_secondary_model', s.ollama_secondary_model);
+        }
         if (s.custom_url) setCustomUrl(s.custom_url);
         if (s.custom_model) {
           setCustomModel(s.custom_model);
@@ -443,9 +739,22 @@ export function CommandBar() {
         }
         if (s.custom_api_key) setCustomApiKey(s.custom_api_key);
 
+        const initialOrder = deriveInitialProviderOrder(s);
+        providerOrderRef.current = initialOrder;
+        setProviderOrder(initialOrder);
+
         const prov = s.provider || 'groq';
-        void refreshAgent1Models(prov, s.groq_api_key, s.deepseek_api_key, s.custom_url, s.custom_api_key);
-        void refreshGeminiModels(geminiApiKey);
+        void refreshAgent1Models(
+          prov,
+          s.groq_api_key,
+          s.deepseek_api_key,
+          s.custom_url,
+          s.custom_api_key,
+          s.openrouter_api_key || '',
+          s.nanogpt_api_key || ''
+        );
+        void refreshGeminiModels(s.gemini_api_key || geminiApiKey);
+        void handleDetectOllama(false);
       } catch (err) {
         console.error('Failed to load initial settings in CommandBar:', err);
       }
@@ -1816,20 +2125,59 @@ export function CommandBar() {
     }
   }
 
-  // Load settings on mount
+  // Reload settings on mount and whenever OAuth completes
   useEffect(() => {
-    getSettings()
-      .then((settings) => {
-        setProvider(settings.provider);
-        setShortcut(settings.shortcut);
-        setSarvamApiKey(settings.sarvam_api_key || '');
-        setGroqApiKey(settings.groq_api_key || '');
-        setDeepseekApiKey(settings.deepseek_api_key || '');
-        setCustomUrl(settings.custom_url || '');
-        setCustomModel(settings.custom_model || '');
-        setCustomApiKey(settings.custom_api_key || '');
-      })
-      .catch((err) => console.error('Failed to load settings:', err));
+    const syncSettingsFromBackend = () => {
+      getSettings()
+        .then((settings) => {
+          setProvider(settings.provider);
+          setShortcut(settings.shortcut);
+          setSarvamApiKey(settings.sarvam_api_key || '');
+          setGroqApiKey(settings.groq_api_key || '');
+          setDeepseekApiKey(settings.deepseek_api_key || '');
+          if (settings.gemini_api_key) {
+            setGeminiApiKey(settings.gemini_api_key);
+            localStorage.setItem('blinky_gemini_api_key', settings.gemini_api_key);
+          }
+          if (settings.openrouter_api_key) {
+            setOpenrouterApiKey(settings.openrouter_api_key);
+            localStorage.setItem('blinky_openrouter_api_key', settings.openrouter_api_key);
+          }
+          if (settings.nanogpt_api_key) {
+            setNanogptApiKey(settings.nanogpt_api_key);
+            localStorage.setItem('blinky_nanogpt_api_key', settings.nanogpt_api_key);
+          }
+          if (settings.assemblyai_api_key) {
+            setAssemblyaiApiKey(settings.assemblyai_api_key);
+            assemblyaiApiKeyRef.current = settings.assemblyai_api_key;
+          }
+          if (settings.ollama_model) setOllamaModel(settings.ollama_model);
+          if (settings.ollama_secondary_model) {
+            setOllamaSecondaryModel(settings.ollama_secondary_model);
+            localStorage.setItem('blinky_ollama_secondary_model', settings.ollama_secondary_model);
+          }
+          if (settings.voice_provider) {
+            setVoiceProvider(settings.voice_provider as any);
+            voiceProviderRef.current = settings.voice_provider as any;
+          }
+          setCustomUrl(settings.custom_url || '');
+          setCustomModel(settings.custom_model || '');
+          setCustomApiKey(settings.custom_api_key || '');
+          const syncedOrder = deriveInitialProviderOrder(settings);
+          providerOrderRef.current = syncedOrder;
+          setProviderOrder(syncedOrder);
+        })
+        .catch((err) => console.error('Failed to load settings:', err));
+    };
+
+    syncSettingsFromBackend();
+
+    const unlistenPromise = listen('blinky://oauth-completed', () => {
+      syncSettingsFromBackend();
+    });
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
   }, []);
 
   // Always focus the window on mouse enter to ensure one-click interaction
@@ -1999,7 +2347,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        newVoiceProvider
+        newVoiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save voice provider:', err);
@@ -2020,7 +2373,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         newKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save AssemblyAI API key:', err);
@@ -2030,7 +2388,16 @@ export function CommandBar() {
   const updateProvider = async (newProvider: string) => {
     const cleanProvider = newProvider.toLowerCase().trim();
     setProvider(cleanProvider);
-    void refreshAgent1Models(cleanProvider, groqApiKey, deepseekApiKey, customUrl, customApiKey);
+    const nextOrder = ensureProviderInOrder(cleanProvider, true);
+    void refreshAgent1Models(
+      cleanProvider,
+      groqApiKey,
+      deepseekApiKey,
+      customUrl,
+      customApiKey,
+      openrouterApiKey,
+      nanogptApiKey
+    );
     try {
       await saveSettings(
         cleanProvider,
@@ -2042,7 +2409,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
       );
     } catch (err) {
       console.error('Failed to save provider:', err);
@@ -2062,7 +2434,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save shortcut:', err);
@@ -2083,7 +2460,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save Sarvam API key:', err);
@@ -2093,11 +2475,18 @@ export function CommandBar() {
   const updateGroqApiKey = async (newKey: string) => {
     setGroqApiKey(newKey);
     if (newKey.trim().length > 10) {
-      void refreshAgent1Models('groq', newKey, deepseekApiKey, customUrl, customApiKey);
+      void refreshAgent1Models('groq', newKey, deepseekApiKey, customUrl, customApiKey, openrouterApiKey, nanogptApiKey);
+    }
+    const nextOrder = newKey.trim().length > 4
+      ? ensureProviderInOrder('groq', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
+    if (nextOrder.length > 0 && nextPrimary !== provider && nextOrder[0] === 'groq') {
+      setProvider('groq');
     }
     try {
       await saveSettings(
-        provider,
+        nextPrimary,
         shortcut,
         sarvamApiKey,
         newKey,
@@ -2106,7 +2495,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
       );
     } catch (err) {
       console.error('Failed to save Groq API key:', err);
@@ -2116,11 +2510,18 @@ export function CommandBar() {
   const updateDeepseekApiKey = async (newKey: string) => {
     setDeepseekApiKey(newKey);
     if (newKey.trim().length > 10) {
-      void refreshAgent1Models('deepseek', groqApiKey, newKey, customUrl, customApiKey);
+      void refreshAgent1Models('deepseek', groqApiKey, newKey, customUrl, customApiKey, openrouterApiKey, nanogptApiKey);
+    }
+    const nextOrder = newKey.trim().length > 4
+      ? ensureProviderInOrder('deepseek', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
+    if (nextOrder.length > 0 && nextPrimary !== provider && nextOrder[0] === 'deepseek') {
+      setProvider('deepseek');
     }
     try {
       await saveSettings(
-        provider,
+        nextPrimary,
         shortcut,
         sarvamApiKey,
         groqApiKey,
@@ -2129,19 +2530,295 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
       );
     } catch (err) {
       console.error('Failed to save DeepSeek API key:', err);
     }
   };
 
-  const updateCustomUrl = async (newUrl: string) => {
-    setCustomUrl(newUrl);
-    void refreshAgent1Models('custom', groqApiKey, deepseekApiKey, newUrl, customApiKey);
+  const updateOpenrouterApiKey = async (newKey: string) => {
+    setOpenrouterApiKey(newKey);
+    if (newKey.trim().length > 10) {
+      void refreshAgent1Models('openrouter', groqApiKey, deepseekApiKey, customUrl, customApiKey, newKey, nanogptApiKey);
+    }
+    const nextOrder = newKey.trim().length > 4
+      ? ensureProviderInOrder('openrouter', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
     try {
       await saveSettings(
-        provider,
+        nextPrimary,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        newKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
+      );
+    } catch (err) {
+      console.error('Failed to save OpenRouter API key:', err);
+    }
+  };
+
+  const updateNanogptApiKey = async (newKey: string) => {
+    setNanogptApiKey(newKey);
+    if (newKey.trim().length > 10) {
+      void refreshAgent1Models('nanogpt', groqApiKey, deepseekApiKey, customUrl, customApiKey, openrouterApiKey, newKey);
+    }
+    const nextOrder = newKey.trim().length > 4
+      ? ensureProviderInOrder('nanogpt', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
+    try {
+      await saveSettings(
+        nextPrimary,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        newKey,
+        ollamaModel,
+        nextOrder.join(',')
+      );
+    } catch (err) {
+      console.error('Failed to save NanoGPT API key:', err);
+    }
+  };
+
+  const handleStartOAuth = async (targetProvider: 'openrouter' | 'nanogpt') => {
+    setOauthLoadingProvider(targetProvider);
+    setOauthNotice({
+      kind: 'info',
+      text: `Opening ${targetProvider === 'openrouter' ? 'OpenRouter' : 'NanoGPT'} in your browser — click Authorize to finish connecting...`,
+    });
+    try {
+      const res = await startOAuthPkce(targetProvider);
+      const updated = await getSettings();
+      const nextOrKey = updated.openrouter_api_key || openrouterApiKey;
+      const nextNgKey = updated.nanogpt_api_key || nanogptApiKey;
+      if (updated.openrouter_api_key) setOpenrouterApiKey(updated.openrouter_api_key);
+      if (updated.nanogpt_api_key) setNanogptApiKey(updated.nanogpt_api_key);
+
+      const makePrimary = providerOrderRef.current.length === 0;
+      const nextOrder = ensureProviderInOrder(targetProvider, makePrimary);
+      const nextPrimary = nextOrder[0] || targetProvider;
+      setProvider(nextPrimary);
+      await saveSettings(
+        nextPrimary,
+        shortcut,
+        sarvamApiKey,
+        groqApiKey,
+        deepseekApiKey,
+        customUrl,
+        customModel,
+        customApiKey,
+        assemblyaiApiKey,
+        voiceProvider,
+        geminiApiKey,
+        nextOrKey,
+        nextNgKey,
+        ollamaModel,
+        nextOrder.join(','),
+        ollamaSecondaryModel
+      );
+
+      if (targetProvider === 'openrouter') {
+        const defaultModel = 'google/gemini-2.0-flash-exp:free';
+        setAgent1Model(defaultModel);
+        localStorage.setItem('blinky_agent1_model', defaultModel);
+        void refreshAgent1Models(
+          'openrouter',
+          groqApiKey,
+          deepseekApiKey,
+          customUrl,
+          customApiKey,
+          nextOrKey,
+          nextNgKey
+        );
+      } else {
+        const defaultModel = 'gpt-4o-mini';
+        setAgent1Model(defaultModel);
+        localStorage.setItem('blinky_agent1_model', defaultModel);
+        void refreshAgent1Models(
+          'nanogpt',
+          groqApiKey,
+          deepseekApiKey,
+          customUrl,
+          customApiKey,
+          nextOrKey,
+          nextNgKey
+        );
+      }
+      setOauthNotice({
+        kind: 'success',
+        text: `${targetProvider === 'openrouter' ? 'OpenRouter' : 'NanoGPT'} connected (${res.key_preview}) and added to your priority chain (#${nextOrder.indexOf(targetProvider) + 1})!`,
+      });
+    } catch (err: any) {
+      setOauthNotice({
+        kind: 'error',
+        text: err?.message || String(err) || `Failed to authenticate with ${targetProvider}.`,
+      });
+    } finally {
+      setOauthLoadingProvider(null);
+    }
+  };
+
+  const handleSignOutOAuth = async (targetProvider: 'openrouter' | 'nanogpt') => {
+    try {
+      await signOutOAuth(targetProvider);
+      if (targetProvider === 'openrouter') setOpenrouterApiKey('');
+      if (targetProvider === 'nanogpt') setNanogptApiKey('');
+      const nextOrder = providerOrderRef.current.filter((p) => p !== targetProvider);
+      const nextPrimary = nextOrder[0] || (provider === targetProvider ? 'groq' : provider);
+      await applyProviderOrder(
+        nextOrder,
+        nextPrimary,
+        true,
+        targetProvider === 'openrouter' ? { openrouterApiKey: '' } : { nanogptApiKey: '' }
+      );
+      setOauthNotice({
+        kind: 'info',
+        text: `Disconnected ${targetProvider === 'openrouter' ? 'OpenRouter' : 'NanoGPT'} account.`,
+      });
+    } catch (err: any) {
+      setOauthNotice({
+        kind: 'error',
+        text: err?.message || `Failed to sign out from ${targetProvider}.`,
+      });
+    }
+  };
+
+  const handleDetectOllama = async (connectIfAvailable = false) => {
+    setOllamaDetecting(true);
+    try {
+      const res = await detectLocalOllama();
+      setOllamaDetection(res);
+      if (res.available) {
+        const chosenModel = res.models[0] || ollamaModel || 'qwen2.5:7b';
+        if (!connectIfAvailable) {
+          setOauthNotice((prev) =>
+            prev ?? {
+              kind: 'success',
+              text:
+                res.models.length > 0
+                  ? `Local Ollama is installed (${res.models.length} model${res.models.length === 1 ? '' : 's'} found: ${res.models.slice(0, 3).join(', ')}).`
+                  : 'Local Ollama is installed and running at http://127.0.0.1:11434.',
+            }
+          );
+        }
+        if (connectIfAvailable) {
+          setOllamaModel(chosenModel);
+          if (providerOrderRef.current.length === 0) {
+            setAgent1Model(chosenModel);
+            localStorage.setItem('blinky_agent1_model', chosenModel);
+          }
+          const makePrimary = providerOrderRef.current.length === 0;
+          const nextOrder = ensureProviderInOrder('ollama', makePrimary);
+          const nextPrimary = nextOrder[0] || 'ollama';
+          setProvider(nextPrimary);
+          await saveSettings(
+            nextPrimary,
+            shortcut,
+            sarvamApiKey,
+            groqApiKey,
+            deepseekApiKey,
+            customUrl,
+            customModel,
+            customApiKey,
+            assemblyaiApiKey,
+            voiceProvider,
+            geminiApiKey,
+            openrouterApiKey,
+            nanogptApiKey,
+            chosenModel,
+            nextOrder.join(',')
+          );
+          if (nextPrimary === 'ollama') {
+            void refreshAgent1Models('ollama');
+          }
+          setOauthNotice({
+            kind: 'success',
+            text: `Connected local Ollama (${chosenModel}) at #${nextOrder.indexOf('ollama') + 1} in your chain — zero API keys needed!`,
+          });
+        }
+      } else if (connectIfAvailable) {
+        setSelectedKeyProvider('ollama');
+        setOauthNotice({
+          kind: 'error',
+          text: 'Ollama was not detected at http://127.0.0.1:11434. Open the Setup Guide for 1-minute install steps.',
+        });
+      }
+    } catch (err: any) {
+      setOauthNotice({ kind: 'error', text: err?.message || 'Failed to probe local Ollama.' });
+    } finally {
+      setOllamaDetecting(false);
+    }
+  };
+
+  const getRecommendedOllamaModels = (ramGb?: number) => {
+    const isLowRam = Boolean(ramGb && ramGb > 0 && ramGb <= 8.5);
+    return {
+      primary: isLowRam ? 'qwen2.5:0.5b' : 'qwen2.5:1.5b',
+      primaryNote: isLowRam ? '~400 MB (<=8 GB RAM)' : '~990 MB (>8 GB RAM)',
+      secondary: 'qwen2.5:7b',
+      secondaryNote: '~4.7 GB (Higher Knowledge)',
+    };
+  };
+
+  const handlePullOllamaModel = async (modelName: string, layer: 'primary' | 'secondary') => {
+    const clean = modelName.trim();
+    if (!clean) return;
+    setOllamaPullingModel(clean);
+    setOauthNotice({ kind: 'success', text: `Downloading ${clean} via Ollama... this may take a few minutes.` });
+    try {
+      const msg = await pullOllamaModel(clean);
+      const res = await detectLocalOllama();
+      setOllamaDetection(res);
+      if (layer === 'primary') {
+        setOllamaModel(clean);
+      } else {
+        setOllamaSecondaryModel(clean);
+        localStorage.setItem('blinky_ollama_secondary_model', clean);
+      }
+      setOauthNotice({ kind: 'success', text: msg });
+    } catch (err: any) {
+      setOauthNotice({ kind: 'error', text: err?.message || `Failed to download ${clean}.` });
+    } finally {
+      setOllamaPullingModel(null);
+    }
+  };
+
+  const updateCustomUrl = async (newUrl: string) => {
+    setCustomUrl(newUrl);
+    void refreshAgent1Models('custom', groqApiKey, deepseekApiKey, newUrl, customApiKey, openrouterApiKey, nanogptApiKey);
+    const nextOrder = newUrl.trim().length > 4
+      ? ensureProviderInOrder('custom', providerOrderRef.current.length === 0)
+      : providerOrderRef.current;
+    const nextPrimary = nextOrder[0] || provider;
+    try {
+      await saveSettings(
+        nextPrimary,
         shortcut,
         sarvamApiKey,
         groqApiKey,
@@ -2150,7 +2827,12 @@ export function CommandBar() {
         customModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        nextOrder.join(',')
       );
     } catch (err) {
       console.error('Failed to save custom URL:', err);
@@ -2170,7 +2852,12 @@ export function CommandBar() {
         newModel,
         customApiKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save custom model:', err);
@@ -2190,7 +2877,12 @@ export function CommandBar() {
         customModel,
         newKey,
         assemblyaiApiKey,
-        voiceProvider
+        voiceProvider,
+        geminiApiKey,
+        openrouterApiKey,
+        nanogptApiKey,
+        ollamaModel,
+        providerOrderRef.current.join(',')
       );
     } catch (err) {
       console.error('Failed to save custom API key:', err);
@@ -2396,15 +3088,6 @@ export function CommandBar() {
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(event.target as Node) &&
-        toggleButtonRef.current &&
-        !toggleButtonRef.current.contains(event.target as Node)
-      ) {
-        setShowSettings(false);
-      }
-
-      if (
         historyDropdownRef.current &&
         !historyDropdownRef.current.contains(event.target as Node) &&
         historyToggleRef.current &&
@@ -2415,7 +3098,6 @@ export function CommandBar() {
     }
 
     const handleBlur = () => {
-      setShowSettings(false);
       setShowHistory(false);
     };
 
@@ -2425,7 +3107,6 @@ export function CommandBar() {
     // Listen for Tauri window focus changes to handle global screen clicks
     const unlistenPromise = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) {
-        setShowSettings(false);
         setShowHistory(false);
       }
     });
@@ -2656,10 +3337,6 @@ export function CommandBar() {
         >
           <div className="command-icon">
             <img src="/logo_text.png" alt="Blinky" style={{ height: 32, objectFit: 'contain' }} />
-          </div>
-
-          <div className="command-top-hint" data-tauri-drag-region>
-            Blinky app <span className="keys">Ctrl + Shift + {shortcut === 'Space' ? 'Space' : 'Enter'}</span>
           </div>
 
           <div className="command-actions">
@@ -3356,19 +4033,11 @@ export function CommandBar() {
               <div className="settings-modal-sidebar">
                 <button
                   type="button"
-                  className={`settings-sidebar-btn ${settingsTab === 'agents' ? 'active' : ''}`}
-                  onClick={() => setSettingsTab('agents')}
+                  className={`settings-sidebar-btn ${settingsTab === 'ai' ? 'active' : ''}`}
+                  onClick={() => setSettingsTab('ai')}
                 >
                   <Bot size={15} />
-                  <span>Multi-Agent Core</span>
-                </button>
-                <button
-                  type="button"
-                  className={`settings-sidebar-btn ${settingsTab === 'keys' ? 'active' : ''}`}
-                  onClick={() => setSettingsTab('keys')}
-                >
-                  <Key size={15} />
-                  <span>Credentials &amp; APIs</span>
+                  <span>AI &amp; Model Intelligence</span>
                 </button>
                 <button
                   type="button"
@@ -3398,38 +4067,59 @@ export function CommandBar() {
 
               {/* Content Area */}
               <div className="settings-modal-content">
-                {/* TAB 1: AGENTS */}
-                {settingsTab === 'agents' && (
+                {/* TAB 1: AI & MODEL INTELLIGENCE */}
+                {settingsTab === 'ai' && (
                   <>
-                    {/* Agent 1: Computer-Use Actuator */}
-                    <div className="settings-section-card settings-agent-card agent1-active">
+                    {/* LEVEL 1 CARD: Fast / Triage Model */}
+                    <div className="settings-section-card settings-agent-card level1-active">
                       <div className="settings-section-title">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <Bot size={16} style={{ color: '#ff5a36' }} />
-                          <span>Agent 1: OS Actuator</span>
+                          <Zap size={16} style={{ color: '#ff5a36' }} />
+                          <span>Level 1: Fast / Triage Model</span>
                         </div>
-                        <span className="agent-badge-pill ember">Vision &amp; Computer Use</span>
+                        <span className="agent-badge-pill ember">Low Latency • Triage</span>
                       </div>
                       <p className="settings-help-text">
-                        Orchestrates natural language commands into vision-guided OS clicks, keystrokes, and workflows.
+                        Handles simple commands, quick classifications, and rapid UI actions. Select any local Ollama model or online API.
                       </p>
 
                       <div className="settings-input-group">
-                        <label className="settings-label">Backend Actuator Provider</label>
+                        <label className="settings-label">Level 1 Provider</label>
                         <div className="settings-provider-grid">
+                          <div
+                            className={`provider-grid-item ${provider === 'ollama' ? 'active' : ''}`}
+                            onClick={() => updateProvider('ollama')}
+                          >
+                            <Cpu size={15} />
+                            <span className="provider-grid-item-label">Ollama (Local)</span>
+                          </div>
                           <div
                             className={`provider-grid-item ${provider === 'groq' ? 'active' : ''}`}
                             onClick={() => updateProvider('groq')}
                           >
                             <Zap size={15} />
-                            <span className="provider-grid-item-label">Groq Llama/Qwen</span>
+                            <span className="provider-grid-item-label">Groq</span>
                           </div>
                           <div
-                            className={`provider-grid-item ${provider === 'deepseek' ? 'active' : ''}`}
-                            onClick={() => updateProvider('deepseek')}
+                            className={`provider-grid-item ${provider === 'openrouter' ? 'active' : ''}`}
+                            onClick={() => updateProvider('openrouter')}
+                          >
+                            <Globe size={15} />
+                            <span className="provider-grid-item-label">OpenRouter</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${provider === 'nanogpt' ? 'active' : ''}`}
+                            onClick={() => updateProvider('nanogpt')}
+                          >
+                            <Sparkles size={15} />
+                            <span className="provider-grid-item-label">NanoGPT</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${provider === 'gemini' ? 'active' : ''}`}
+                            onClick={() => updateProvider('gemini')}
                           >
                             <Brain size={15} />
-                            <span className="provider-grid-item-label">DeepSeek V3</span>
+                            <span className="provider-grid-item-label">Google Gemini</span>
                           </div>
                           <div
                             className={`provider-grid-item ${provider === 'custom' ? 'active' : ''}`}
@@ -3441,10 +4131,10 @@ export function CommandBar() {
                         </div>
                       </div>
 
-                      {/* Model Selector & Search for Agent 1 */}
+                      {/* Model Selector & Search for Level 1 */}
                       <div className="settings-input-group">
                         <div className="settings-input-header">
-                          <label className="settings-label">Actuator Model</label>
+                          <label className="settings-label">Level 1 Model</label>
                           <button
                             type="button"
                             className="settings-btn-action settings-btn-secondary"
@@ -3457,7 +4147,7 @@ export function CommandBar() {
                           </button>
                         </div>
 
-                        <div className="settings-search-container">
+                        <div className={`settings-search-container ${isAgent1SearchOpen ? 'is-open' : ''}`}>
                           <div className="settings-model-selector-row">
                             <div className="settings-model-info">
                               <span className="settings-model-name">{agent1Model}</span>
@@ -3475,7 +4165,22 @@ export function CommandBar() {
                               <button
                                 type="button"
                                 className="settings-btn-action settings-btn-secondary"
-                                onClick={() => handleTestPing(provider, provider === 'groq' ? groqApiKey : provider === 'deepseek' ? deepseekApiKey : customApiKey, agent1Model, customUrl)}
+                                onClick={() =>
+                                  handleTestPing(
+                                    provider,
+                                    provider === 'groq'
+                                      ? groqApiKey
+                                      : provider === 'deepseek'
+                                      ? deepseekApiKey
+                                      : provider === 'openrouter'
+                                      ? openrouterApiKey
+                                      : provider === 'nanogpt'
+                                      ? nanogptApiKey
+                                      : customApiKey,
+                                    agent1Model,
+                                    customUrl
+                                  )
+                                }
                                 disabled={pingTesting}
                               >
                                 ⚡ Ping
@@ -3488,7 +4193,7 @@ export function CommandBar() {
                               <input
                                 type="text"
                                 className="settings-text-input"
-                                placeholder="Search models (e.g. qwen, llama, deepseek)..."
+                                placeholder="Search Level 1 models (e.g. gemma3:4b, llama-3.1)..."
                                 value={agent1SearchQuery}
                                 onChange={(e) => setAgent1SearchQuery(e.target.value)}
                                 autoFocus
@@ -3510,8 +4215,17 @@ export function CommandBar() {
                                       }}
                                     >
                                       <div>
-                                        <div style={{ fontWeight: 600 }}>{m.name || m.id}</div>
-                                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>{m.id}</div>
+                                        <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                          <span>{m.name || m.id}</span>
+                                          {m.badge && (
+                                            <span className={`auth-pill ${m.isInstalled ? 'connected' : ''}`} style={{ fontSize: '9.5px', padding: '1px 6px' }}>
+                                              {m.badge}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div style={{ fontSize: '10.5px', color: '#94a3b8', marginTop: '2px' }}>
+                                          {m.desc || m.sizeGb || m.id}
+                                        </div>
                                       </div>
                                       {agent1Model === m.id && <Check size={14} style={{ color: '#ff5a36' }} />}
                                     </div>
@@ -3523,42 +4237,91 @@ export function CommandBar() {
                       </div>
                     </div>
 
-                    {/* Agent 2: Knowledge & RAG (Gemini) */}
-                    <div className="settings-section-card settings-agent-card agent2-active">
+                    {/* LEVEL 2 CARD: Complex Reasoning & Deep Knowledge Model */}
+                    <div className="settings-section-card settings-agent-card level2-active">
                       <div className="settings-section-title">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <Brain size={16} style={{ color: '#c084fc' }} />
-                          <span>Agent 2: Knowledge &amp; RAG</span>
+                          <span>Level 2: Complex Reasoning &amp; Deep Knowledge Model</span>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          <span className="agent-badge-pill violet">Google Gemini</span>
-                          <span className="agent-badge-pill violet">FastEmbed</span>
-                        </div>
+                        <span className="agent-badge-pill violet">High Knowledge • Coding</span>
                       </div>
                       <p className="settings-help-text">
-                        Powers document synthesis, smart context grounding, offline/online vector search, and web citations.
+                        Escalates complex multi-step reasoning, deep coding, and document synthesis tasks. Select local Ollama or an external cloud provider.
                       </p>
 
                       <div className="settings-input-group">
+                        <label className="settings-label">Level 2 Provider</label>
+                        <div className="settings-provider-grid">
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'ollama' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('ollama')}
+                          >
+                            <Cpu size={15} />
+                            <span className="provider-grid-item-label">Ollama (Local)</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'gemini' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('gemini')}
+                          >
+                            <Brain size={15} />
+                            <span className="provider-grid-item-label">Google Gemini</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'groq' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('groq')}
+                          >
+                            <Zap size={15} />
+                            <span className="provider-grid-item-label">Groq</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'openrouter' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('openrouter')}
+                          >
+                            <Globe size={15} />
+                            <span className="provider-grid-item-label">OpenRouter</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'nanogpt' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('nanogpt')}
+                          >
+                            <Sparkles size={15} />
+                            <span className="provider-grid-item-label">NanoGPT</span>
+                          </div>
+                          <div
+                            className={`provider-grid-item ${level2Provider === 'deepseek' ? 'active' : ''}`}
+                            onClick={() => updateLevel2Provider('deepseek')}
+                          >
+                            <Brain size={15} />
+                            <span className="provider-grid-item-label">DeepSeek V3</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="settings-input-group">
                         <div className="settings-input-header">
-                          <label className="settings-label">Gemini Model</label>
+                          <label className="settings-label">Level 2 Model</label>
                           <button
                             type="button"
                             className="settings-btn-action settings-btn-secondary"
                             style={{ padding: '3px 8px', fontSize: '10.5px' }}
-                            onClick={() => void refreshGeminiModels()}
+                            onClick={() => void refreshGeminiModels(level2Provider)}
                             disabled={geminiModelsLoading}
                           >
                             <RefreshCw className={geminiModelsLoading ? 'spin' : ''} size={11} />
-                            <span>{geminiModelsLoading ? 'Fetching...' : 'Sync Catalog'}</span>
+                            <span>{geminiModelsLoading ? 'Fetching...' : 'Sync Models'}</span>
                           </button>
                         </div>
 
-                        <div className="settings-search-container">
+                        <div className={`settings-search-container ${isGeminiSearchOpen ? 'is-open' : ''}`}>
                           <div className="settings-model-selector-row">
                             <div className="settings-model-info">
-                              <span className="settings-model-name">{geminiModel}</span>
-                              <span className="settings-model-sub">Multimodal &amp; RAG Core</span>
+                              <span className="settings-model-name">
+                                {level2Provider === 'ollama' ? ollamaSecondaryModel : geminiModel}
+                              </span>
+                              <span className="settings-model-sub">
+                                Provider: {level2Provider.toUpperCase()}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <button
@@ -3572,7 +4335,24 @@ export function CommandBar() {
                               <button
                                 type="button"
                                 className="settings-btn-action settings-btn-secondary"
-                                onClick={() => handleTestPing('gemini', geminiApiKey, geminiModel)}
+                                onClick={() =>
+                                  handleTestPing(
+                                    level2Provider,
+                                    level2Provider === 'gemini'
+                                      ? geminiApiKey
+                                      : level2Provider === 'groq'
+                                      ? groqApiKey
+                                      : level2Provider === 'deepseek'
+                                      ? deepseekApiKey
+                                      : level2Provider === 'openrouter'
+                                      ? openrouterApiKey
+                                      : level2Provider === 'nanogpt'
+                                      ? nanogptApiKey
+                                      : customApiKey,
+                                    level2Provider === 'ollama' ? ollamaSecondaryModel : geminiModel,
+                                    customUrl
+                                  )
+                                }
                                 disabled={pingTesting}
                               >
                                 ⚡ Ping
@@ -3585,13 +4365,13 @@ export function CommandBar() {
                               <input
                                 type="text"
                                 className="settings-text-input"
-                                placeholder="Search Gemini models (e.g. 2.5-flash, pro, exp)..."
+                                placeholder="Search Level 2 models (e.g. qwen3.5:9b, 2.5-flash, pro)..."
                                 value={geminiSearchQuery}
                                 onChange={(e) => setGeminiSearchQuery(e.target.value)}
                                 autoFocus
                               />
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', marginTop: '4px' }}>
-                                {geminiModelsList
+                                {(level2Provider === 'ollama' ? agent1ModelsList : geminiModelsList)
                                   .filter((m) =>
                                     m.id.toLowerCase().includes(geminiSearchQuery.toLowerCase()) ||
                                     (m.name && m.name.toLowerCase().includes(geminiSearchQuery.toLowerCase()))
@@ -3600,15 +4380,49 @@ export function CommandBar() {
                                   .map((m) => (
                                     <div
                                       key={m.id}
-                                      className={`settings-search-item ${geminiModel === m.id ? 'selected' : ''}`}
+                                      className={`settings-search-item ${
+                                        (level2Provider === 'ollama' ? ollamaSecondaryModel : geminiModel) === m.id ? 'selected' : ''
+                                      }`}
                                       onClick={() => {
-                                        updateGeminiModel(m.id);
+                                        if (level2Provider === 'ollama') {
+                                          setOllamaSecondaryModel(m.id);
+                                          localStorage.setItem('blinky_ollama_secondary_model', m.id);
+                                          void saveSettings(
+                                            provider,
+                                            shortcut,
+                                            sarvamApiKey,
+                                            groqApiKey,
+                                            deepseekApiKey,
+                                            customUrl,
+                                            customModel,
+                                            customApiKey,
+                                            assemblyaiApiKey,
+                                            voiceProvider,
+                                            geminiApiKey,
+                                            openrouterApiKey,
+                                            nanogptApiKey,
+                                            ollamaModel,
+                                            providerOrderRef.current.join(','),
+                                            m.id
+                                          );
+                                        } else {
+                                          updateGeminiModel(m.id);
+                                        }
                                         setIsGeminiSearchOpen(false);
                                       }}
                                     >
                                       <div>
-                                        <div style={{ fontWeight: 600 }}>{m.name || m.id}</div>
-                                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>{m.id}</div>
+                                        <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                          <span>{m.name || m.id}</span>
+                                          {m.badge && (
+                                            <span className={`auth-pill ${m.isInstalled ? 'connected' : ''}`} style={{ fontSize: '9.5px', padding: '1px 6px' }}>
+                                              {m.badge}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div style={{ fontSize: '10.5px', color: '#94a3b8', marginTop: '2px' }}>
+                                          {m.desc || m.sizeGb || m.id}
+                                        </div>
                                       </div>
                                       {geminiModel === m.id && <Check size={14} style={{ color: '#c084fc' }} />}
                                     </div>
@@ -3652,164 +4466,764 @@ export function CommandBar() {
                         </div>
                       </div>
                     </div>
-                  </>
-                )}
 
-                {/* TAB 2: KEYS & APIS */}
-                {settingsTab === 'keys' && (
-                  <>
-                    <div className="settings-section-card settings-key-card">
-                      <div className="settings-input-header">
-                        <label className="settings-label">
-                          <Zap size={14} style={{ color: '#ff5a36' }} />
-                          <span>Groq API Key (Agent 1 Actuator)</span>
-                        </label>
-                        <button
-                          type="button"
-                          className="settings-btn-action"
-                          style={{ padding: '2px 8px', fontSize: '10px' }}
-                          onClick={() => handleTestPing('groq', groqApiKey, agent1Model)}
-                          disabled={pingTesting || !groqApiKey}
-                        >
-                          Test ⚡
-                        </button>
-                      </div>
-                      <input
-                        type="password"
-                        className="settings-text-input"
-                        placeholder="gsk_..."
-                        value={groqApiKey}
-                        onChange={(e) => updateGroqApiKey(e.target.value)}
-                      />
-                      <p className="settings-help-text">
-                        Powers ultra-fast token generation for UI clicking and screen guidance.
-                      </p>
-                    </div>
+                    {/* PROVIDER AUTH, PICKER & FALLBACK ORDER */}
+                    {(() => {
+                      const providerLabels: Record<string, string> = {
+                    openrouter: 'OpenRouter',
+                    nanogpt: 'NanoGPT',
+                    ollama: 'Ollama (Local AI)',
+                    gemini: 'Google Gemini',
+                    groq: 'Groq',
+                    deepseek: 'DeepSeek',
+                    assemblyai: 'AssemblyAI (Voice)',
+                    sarvam: 'Sarvam AI (Voice)',
+                    custom: 'Custom Endpoint',
+                  };
 
-                    <div className="settings-section-card settings-key-card">
-                      <div className="settings-input-header">
-                        <label className="settings-label">
-                          <Brain size={14} style={{ color: '#c084fc' }} />
-                          <span>Google Gemini API Key (Agent 2 RAG)</span>
-                        </label>
-                        <button
-                          type="button"
-                          className="settings-btn-action"
-                          style={{ padding: '2px 8px', fontSize: '10px' }}
-                          onClick={() => handleTestPing('gemini', geminiApiKey, geminiModel)}
-                          disabled={pingTesting || !geminiApiKey}
-                        >
-                          Test ⚡
-                        </button>
-                      </div>
-                      <input
-                        type="password"
-                        className="settings-text-input"
-                        placeholder="AIzaSy..."
-                        value={geminiApiKey}
-                        onChange={(e) => updateGeminiApiKey(e.target.value)}
-                      />
-                      <p className="settings-help-text">
-                        Enables Gemini 2.5 Flash multimodal synthesis and Google Search grounding.
-                      </p>
-                    </div>
+                  const getProviderStatus = (id: string): { configured: boolean; label: string } => {
+                    switch (id) {
+                      case 'openrouter':
+                        return openrouterApiKey
+                          ? { configured: true, label: 'Connected' }
+                          : { configured: false, label: '1-Click Sign-In' };
+                      case 'nanogpt':
+                        return nanogptApiKey
+                          ? { configured: true, label: 'Connected' }
+                          : { configured: false, label: '1-Click Sign-In' };
+                      case 'ollama':
+                        return ollamaDetection?.available || (ollamaModel && providerOrder.includes('ollama'))
+                          ? { configured: true, label: ollamaDetection?.models.length ? `${ollamaDetection.models.length} local model${ollamaDetection.models.length === 1 ? '' : 's'}` : ollamaModel || 'Local' }
+                          : { configured: false, label: 'Auto-Detect' };
+                      case 'gemini':
+                        return geminiApiKey
+                          ? { configured: true, label: 'Key Saved' }
+                          : { configured: false, label: 'Manual Key' };
+                      case 'groq':
+                        return groqApiKey
+                          ? { configured: true, label: 'Key Saved' }
+                          : { configured: false, label: 'Manual Key' };
+                      case 'deepseek':
+                        return deepseekApiKey
+                          ? { configured: true, label: 'Key Saved' }
+                          : { configured: false, label: 'Manual Key' };
+                      case 'assemblyai':
+                        return assemblyaiApiKey
+                          ? { configured: true, label: 'Key Saved' }
+                          : { configured: false, label: 'Voice Key' };
+                      case 'sarvam':
+                        return sarvamApiKey
+                          ? { configured: true, label: 'Key Saved' }
+                          : { configured: false, label: 'Voice Key' };
+                      case 'custom':
+                        return customUrl
+                          ? { configured: true, label: 'Endpoint Set' }
+                          : { configured: false, label: 'Manual URL' };
+                      default:
+                        return { configured: false, label: '' };
+                    }
+                  };
 
-                    <div className="settings-section-card settings-key-card">
-                      <div className="settings-input-header">
-                        <label className="settings-label">
-                          <Brain size={14} style={{ color: '#38bdf8' }} />
-                          <span>DeepSeek API Key</span>
-                        </label>
-                        <button
-                          type="button"
-                          className="settings-btn-action"
-                          style={{ padding: '2px 8px', fontSize: '10px' }}
-                          onClick={() => handleTestPing('deepseek', deepseekApiKey, 'deepseek-chat')}
-                          disabled={pingTesting || !deepseekApiKey}
-                        >
-                          Test ⚡
-                        </button>
-                      </div>
-                      <input
-                        type="password"
-                        className="settings-text-input"
-                        placeholder="sk-..."
-                        value={deepseekApiKey}
-                        onChange={(e) => updateDeepseekApiKey(e.target.value)}
-                      />
-                      <p className="settings-help-text">
-                        Powers deep reasoning actuator routines.
-                      </p>
-                    </div>
+                  const configuredNotInOrder = FALLBACK_AI_PROVIDERS.filter(
+                    (id) => !providerOrder.includes(id) && getProviderStatus(id).configured
+                  );
 
-                    <div className="settings-section-card settings-key-card">
-                      <div className="settings-input-header">
-                        <label className="settings-label">
-                          <Mic size={14} style={{ color: '#4ade80' }} />
-                          <span>AssemblyAI API Key (Agent 3 Voice)</span>
-                        </label>
-                      </div>
-                      <input
-                        type="password"
-                        className="settings-text-input"
-                        placeholder="AssemblyAI Token..."
-                        value={assemblyaiApiKey}
-                        onChange={(e) => updateAssemblyaiApiKey(e.target.value)}
-                      />
-                      <p className="settings-help-text">
-                        Enables bidirectional streaming voice conversations.
-                      </p>
-                    </div>
+                  return (
+                    <>
+                      {/* 1. AI Priority & Fallback Order */}
+                      <div className="settings-section-card auth-hero-card">
+                        <div className="settings-input-header">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Sliders size={15} style={{ color: '#ff8b6a' }} />
+                            <span style={{ fontWeight: 700, fontSize: '13px', color: '#f8fafc' }}>
+                              AI Priority &amp; Fallback Order
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="settings-guide-btn"
+                              onClick={() => void openApiKeyGuide()}
+                            >
+                              <HelpCircle size={12} />
+                              <span>Setup Guide</span>
+                              <ExternalLink size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="settings-btn-action"
+                              style={{ padding: '4px 10px', fontSize: '11px' }}
+                              onClick={() => setShowKeyPicker((prev) => !prev)}
+                            >
+                              <Plus size={12} />
+                              <span>{showKeyPicker ? 'Hide Provider Menu' : 'Add Key / Provider'}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <p className="settings-help-text" style={{ marginTop: '4px' }}>
+                          Blinky tries <strong>#1 Primary</strong> first. If it hits a rate limit, quota error, or goes offline, it automatically falls back down your list (e.g., Gemini → Ollama).
+                        </p>
 
-                    <div className="settings-section-card settings-key-card">
-                      <div className="settings-input-header">
-                        <label className="settings-label">
-                          <Volume2 size={14} style={{ color: '#f59e0b' }} />
-                          <span>Sarvam AI API Key</span>
-                        </label>
-                      </div>
-                      <input
-                        type="password"
-                        className="settings-text-input"
-                        placeholder="Sarvam API Token..."
-                        value={sarvamApiKey}
-                        onChange={(e) => updateSarvamApiKey(e.target.value)}
-                      />
-                      <p className="settings-help-text">
-                        Powers multilingual Indian voice synthesis and transcription.
-                      </p>
-                    </div>
+                        {oauthNotice && (
+                          <div className={`auth-notice-banner ${oauthNotice.kind}`}>
+                            <span>{oauthNotice.text}</span>
+                          </div>
+                        )}
 
-                    <div className="settings-section-card settings-key-card">
-                      <label className="settings-label">
-                        <Wrench size={14} style={{ color: '#e2e8f0' }} />
-                        <span>Custom OpenAI-Compatible Endpoint</span>
-                      </label>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <input
-                          type="text"
-                          className="settings-text-input"
-                          placeholder="Endpoint URL (e.g. http://localhost:11434/v1)"
-                          value={customUrl}
-                          onChange={(e) => updateCustomUrl(e.target.value)}
-                        />
-                        <input
-                          type="text"
-                          className="settings-text-input"
-                          placeholder="Model Identifier (e.g. llama3.2)"
-                          value={customModel}
-                          onChange={(e) => updateCustomModel(e.target.value)}
-                        />
-                        <input
-                          type="password"
-                          className="settings-text-input"
-                          placeholder="API Key (optional for local Ollama)"
-                          value={customApiKey}
-                          onChange={(e) => updateCustomApiKey(e.target.value)}
-                        />
+                        {pingResult && (
+                          <div className={`auth-notice-banner ${pingResult.ok ? 'success' : 'error'}`}>
+                            <span>
+                              {pingResult.ok
+                                ? `⚡ ${providerLabels[pingResult.provider] || pingResult.provider} (${pingResult.model}) responded in ${pingResult.latency_ms}ms.`
+                                : `Ping failed for ${providerLabels[pingResult.provider] || pingResult.provider}: ${pingResult.error || 'Unknown error'}`}
+                            </span>
+                          </div>
+                        )}
+
+                        {providerOrder.length === 0 ? (
+                          <div className="fallback-empty-state">
+                            <span>No AI provider configured yet. Pick a 1-click sign-in or manual key below to get started.</span>
+                          </div>
+                        ) : (
+                          <div className="fallback-order-list">
+                            {providerOrder.map((provId, idx) => {
+                              const st = getProviderStatus(provId);
+                              return (
+                                <div key={provId} className={`fallback-order-row ${idx === 0 ? 'primary' : ''}`}>
+                                  <div className="fallback-order-left">
+                                    <span className={`fallback-rank-badge ${idx === 0 ? 'primary' : ''}`}>
+                                      {idx === 0 ? '#1 Primary' : `#${idx + 1} Fallback`}
+                                    </span>
+                                    <div className="fallback-provider-meta">
+                                      <strong>{providerLabels[provId] || provId}</strong>
+                                      <span className={`auth-pill ${st.configured ? 'connected' : ''}`}>
+                                        {st.configured ? st.label : 'Needs key / Ollama'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="fallback-order-actions">
+                                    <button
+                                      type="button"
+                                      className="fallback-icon-btn"
+                                      title="Move up in priority"
+                                      disabled={idx === 0}
+                                      onClick={() => moveProviderInOrder(idx, -1)}
+                                    >
+                                      <ArrowUp size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="fallback-icon-btn"
+                                      title="Move down in priority"
+                                      disabled={idx === providerOrder.length - 1}
+                                      onClick={() => moveProviderInOrder(idx, 1)}
+                                    >
+                                      <ArrowDown size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-guide-btn compact"
+                                      onClick={() => setSelectedKeyProvider(provId as any)}
+                                      title="Configure this provider"
+                                    >
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="fallback-icon-btn danger"
+                                      title="Remove from fallback order"
+                                      onClick={() => removeProviderFromOrder(provId)}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {configuredNotInOrder.length > 0 && (
+                          <div className="fallback-quick-adds">
+                            <span className="settings-help-text" style={{ marginRight: '4px' }}>Ready to add to chain:</span>
+                            {configuredNotInOrder.map((id) => (
+                              <button
+                                key={id}
+                                type="button"
+                                className="settings-guide-btn compact"
+                                onClick={() => applyProviderOrder([...providerOrder, id])}
+                              >
+                                <Plus size={10} />
+                                <span>{providerLabels[id]}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  </>
+
+                      {/* 3. Focused Provider Setup Card */}
+                      <div className="settings-section-card settings-key-card">
+                        {selectedKeyProvider === 'openrouter' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <LogIn size={14} style={{ color: '#4ade80' }} />
+                                <span>OpenRouter Configuration</span>
+                              </label>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('openrouter')}>
+                                  <HelpCircle size={11} />
+                                  <span>Guide</span>
+                                </button>
+                                {openrouterApiKey && (
+                                  <button
+                                    type="button"
+                                    className="settings-btn-action"
+                                    style={{ padding: '2px 8px', fontSize: '10px' }}
+                                    onClick={() => handleTestPing('openrouter', openrouterApiKey, agent1Model)}
+                                    disabled={pingTesting}
+                                  >
+                                    Test ⚡
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+                              <button
+                                type="button"
+                                className="auth-oauth-btn"
+                                onClick={() => void handleStartOAuth('openrouter')}
+                                disabled={oauthLoadingProvider !== null}
+                              >
+                                {oauthLoadingProvider === 'openrouter' ? <Loader2 className="spin" size={13} /> : <LogIn size={13} />}
+                                <span>{openrouterApiKey ? 'Reconnect via Browser OAuth' : 'Sign in with OpenRouter'}</span>
+                              </button>
+                              {openrouterApiKey && (
+                                <button
+                                  type="button"
+                                  className="settings-btn-action settings-btn-secondary"
+                                  onClick={() => void handleSignOutOAuth('openrouter')}
+                                >
+                                  <LogOut size={12} />
+                                  <span>Disconnect</span>
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              style={{ marginTop: '8px' }}
+                              placeholder="Or paste key manually (sk-or-v1-...)"
+                              value={openrouterApiKey}
+                              onChange={(e) => updateOpenrouterApiKey(e.target.value)}
+                            />
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'nanogpt' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <LogIn size={14} style={{ color: '#7dd3fc' }} />
+                                <span>NanoGPT Configuration</span>
+                              </label>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('nanogpt')}>
+                                  <HelpCircle size={11} />
+                                  <span>Guide</span>
+                                </button>
+                                {nanogptApiKey && (
+                                  <button
+                                    type="button"
+                                    className="settings-btn-action"
+                                    style={{ padding: '2px 8px', fontSize: '10px' }}
+                                    onClick={() => handleTestPing('nanogpt', nanogptApiKey, agent1Model)}
+                                    disabled={pingTesting}
+                                  >
+                                    Test ⚡
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+                              <button
+                                type="button"
+                                className="auth-oauth-btn secondary"
+                                onClick={() => void handleStartOAuth('nanogpt')}
+                                disabled={oauthLoadingProvider !== null}
+                              >
+                                {oauthLoadingProvider === 'nanogpt' ? <Loader2 className="spin" size={13} /> : <LogIn size={13} />}
+                                <span>{nanogptApiKey ? 'Reconnect via Browser OAuth' : 'Sign in with NanoGPT'}</span>
+                              </button>
+                              {nanogptApiKey && (
+                                <button
+                                  type="button"
+                                  className="settings-btn-action settings-btn-secondary"
+                                  onClick={() => void handleSignOutOAuth('nanogpt')}
+                                >
+                                  <LogOut size={12} />
+                                  <span>Disconnect</span>
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              style={{ marginTop: '8px' }}
+                              placeholder="Or paste NanoGPT key manually (sk-nano-...)"
+                              value={nanogptApiKey}
+                              onChange={(e) => updateNanogptApiKey(e.target.value)}
+                            />
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'ollama' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Cpu size={14} style={{ color: '#4ade80' }} />
+                                <span>Ollama (Local Zero-Key AI)</span>
+                              </label>
+                              <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('ollama')}>
+                                <HelpCircle size={11} />
+                                <span>How to install Ollama?</span>
+                              </button>
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="settings-btn-action"
+                                onClick={() => void handleDetectOllama(true)}
+                                disabled={ollamaDetecting}
+                              >
+                                {ollamaDetecting ? <Loader2 className="spin" size={12} /> : <RefreshCw size={12} />}
+                                <span>{ollamaDetecting ? 'Detecting...' : 'Detect & Connect Local Models'}</span>
+                              </button>
+                              {ollamaDetection?.system_ram_gb ? (
+                                <span className="settings-help-text" style={{ marginLeft: 'auto' }}>
+                                  System RAM: {ollamaDetection.system_ram_gb.toFixed(1)} GB
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {(() => {
+                              const rec = getRecommendedOllamaModels(ollamaDetection?.system_ram_gb);
+                              const optionsMap = new Map<string, string>();
+
+                              // 1. Add detected installed models from Ollama daemon
+                              if (ollamaDetection?.models && Array.isArray(ollamaDetection.models)) {
+                                ollamaDetection.models.forEach((m) => {
+                                  if (typeof m === 'string' && m.trim()) {
+                                    optionsMap.set(m.trim(), `${m.trim()} (Installed ✓)`);
+                                  }
+                                });
+                              }
+
+                              // 2. Add standard catalog models if not already in optionsMap
+                              DEFAULT_OLLAMA_CATALOG.forEach((m) => {
+                                if (m && m.id && !optionsMap.has(m.id)) {
+                                  const sizeStr = m.sizeGb ? ` (${m.sizeGb})` : '';
+                                  optionsMap.set(m.id, `${m.id}${sizeStr}`);
+                                }
+                              });
+
+                              // 3. Add current selections if not present
+                              if (ollamaModel && typeof ollamaModel === 'string' && ollamaModel.trim() && !optionsMap.has(ollamaModel.trim())) {
+                                optionsMap.set(ollamaModel.trim(), `${ollamaModel.trim()} (Current)`);
+                              }
+                              if (ollamaSecondaryModel && typeof ollamaSecondaryModel === 'string' && ollamaSecondaryModel.trim() && !optionsMap.has(ollamaSecondaryModel.trim())) {
+                                optionsMap.set(ollamaSecondaryModel.trim(), `${ollamaSecondaryModel.trim()} (Current)`);
+                              }
+
+                              // 4. Default fallback recommendations
+                              if (rec.primary && !optionsMap.has(rec.primary)) {
+                                optionsMap.set(rec.primary, `${rec.primary} (${rec.primaryNote})`);
+                              }
+                              if (rec.secondary && !optionsMap.has(rec.secondary)) {
+                                optionsMap.set(rec.secondary, `${rec.secondary} (${rec.secondaryNote})`);
+                              }
+
+                              const ollamaOptionsList = Array.from(optionsMap.entries());
+
+                              return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '10px' }}>
+                                  {/* Layer 1: Primary Fast Model */}
+                                  <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                      <span className="settings-help-text" style={{ fontWeight: 600, color: '#e5e7eb' }}>
+                                        Layer 1 — Primary Model (Fast, 500 MB–1 GB)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="settings-guide-btn compact"
+                                        onClick={() => {
+                                          setOllamaModel(rec.primary);
+                                          void saveSettings(
+                                            provider, shortcut, sarvamApiKey, groqApiKey, deepseekApiKey,
+                                            customUrl, customModel, customApiKey, assemblyaiApiKey,
+                                            voiceProvider, geminiApiKey, openrouterApiKey, nanogptApiKey,
+                                            rec.primary, providerOrderRef.current.join(',')
+                                          );
+                                        }}
+                                      >
+                                        <span>Recommended: {rec.primary} ({rec.primaryNote})</span>
+                                      </button>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                      <select
+                                        className="settings-select"
+                                        style={{ flex: 1, minWidth: '150px' }}
+                                        value={ollamaModel}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setOllamaModel(val);
+                                          setAgent1Model(val);
+                                          void saveSettings(
+                                            provider, shortcut, sarvamApiKey, groqApiKey, deepseekApiKey,
+                                            customUrl, customModel, customApiKey, assemblyaiApiKey,
+                                            voiceProvider, geminiApiKey, openrouterApiKey, nanogptApiKey,
+                                            val, providerOrderRef.current.join(',')
+                                          );
+                                        }}
+                                      >
+                                        {ollamaOptionsList.map(([id, label]) => (
+                                          <option key={id} value={id}>
+                                            {label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        className="settings-btn-action"
+                                        disabled={Boolean(ollamaPullingModel) || !ollamaModel.trim()}
+                                        onClick={() => void handlePullOllamaModel(ollamaModel, 'primary')}
+                                      >
+                                        {ollamaPullingModel === ollamaModel.trim() ? <Loader2 className="spin" size={12} /> : <Download size={12} />}
+                                        <span>{ollamaPullingModel === ollamaModel.trim() ? 'Downloading...' : 'Download'}</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Layer 2: Secondary Higher-Knowledge Model */}
+                                  <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                      <span className="settings-help-text" style={{ fontWeight: 600, color: '#e5e7eb' }}>
+                                        Layer 2 — Secondary Model (Higher Knowledge, ~4 GB)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="settings-guide-btn compact"
+                                        onClick={() => {
+                                          setOllamaSecondaryModel(rec.secondary);
+                                          localStorage.setItem('blinky_ollama_secondary_model', rec.secondary);
+                                          void saveSettings(
+                                            provider, shortcut, sarvamApiKey, groqApiKey, deepseekApiKey,
+                                            customUrl, customModel, customApiKey, assemblyaiApiKey,
+                                            voiceProvider, geminiApiKey, openrouterApiKey, nanogptApiKey,
+                                            ollamaModel, providerOrderRef.current.join(','), rec.secondary
+                                          );
+                                        }}
+                                      >
+                                        <span>Recommended: {rec.secondary} ({rec.secondaryNote})</span>
+                                      </button>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                      <select
+                                        className="settings-select"
+                                        style={{ flex: 1, minWidth: '150px' }}
+                                        value={ollamaSecondaryModel}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setOllamaSecondaryModel(val);
+                                          localStorage.setItem('blinky_ollama_secondary_model', val);
+                                          void saveSettings(
+                                            provider, shortcut, sarvamApiKey, groqApiKey, deepseekApiKey,
+                                            customUrl, customModel, customApiKey, assemblyaiApiKey,
+                                            voiceProvider, geminiApiKey, openrouterApiKey, nanogptApiKey,
+                                            ollamaModel, providerOrderRef.current.join(','), val
+                                          );
+                                        }}
+                                      >
+                                        {ollamaOptionsList.map(([id, label]) => (
+                                          <option key={id} value={id}>
+                                            {label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        className="settings-btn-action"
+                                        disabled={Boolean(ollamaPullingModel) || !ollamaSecondaryModel.trim()}
+                                        onClick={() => void handlePullOllamaModel(ollamaSecondaryModel, 'secondary')}
+                                      >
+                                        {ollamaPullingModel === ollamaSecondaryModel.trim() ? <Loader2 className="spin" size={12} /> : <Download size={12} />}
+                                        <span>{ollamaPullingModel === ollamaSecondaryModel.trim() ? 'Downloading...' : 'Download'}</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                            {ollamaDetection?.available && ollamaDetection.models.length > 0 && (
+                              <div className="fallback-quick-adds" style={{ marginTop: '8px' }}>
+                                <span className="settings-help-text">Detected:</span>
+                                {ollamaDetection.models.slice(0, 6).map((m) => (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    className={`settings-guide-btn compact ${ollamaModel === m ? 'active' : ''}`}
+                                    onClick={() => {
+                                      setOllamaModel(m);
+                                      void saveSettings(
+                                        provider,
+                                        shortcut,
+                                        sarvamApiKey,
+                                        groqApiKey,
+                                        deepseekApiKey,
+                                        customUrl,
+                                        customModel,
+                                        customApiKey,
+                                        assemblyaiApiKey,
+                                        voiceProvider,
+                                        geminiApiKey,
+                                        openrouterApiKey,
+                                        nanogptApiKey,
+                                        m,
+                                        providerOrderRef.current.join(',')
+                                      );
+                                    }}
+                                  >
+                                    <span>{m}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'gemini' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Brain size={14} style={{ color: '#c084fc' }} />
+                                <span>Google Gemini API Key</span>
+                              </label>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('gemini')}>
+                                  <HelpCircle size={11} />
+                                  <span>How to get a key?</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="settings-btn-action"
+                                  style={{ padding: '2px 8px', fontSize: '10px' }}
+                                  onClick={() => handleTestPing('gemini', geminiApiKey, geminiModel)}
+                                  disabled={pingTesting || !geminiApiKey}
+                                >
+                                  Test ⚡
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              placeholder="AIzaSy..."
+                              value={geminiApiKey}
+                              onChange={(e) => updateGeminiApiKey(e.target.value)}
+                            />
+                            <p className="settings-help-text">
+                              Enables Gemini 2.5 Flash multimodal vision, Browser-Use, and Google Search grounding.
+                            </p>
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'groq' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Zap size={14} style={{ color: '#ff5a36' }} />
+                                <span>Groq API Key</span>
+                              </label>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('groq')}>
+                                  <HelpCircle size={11} />
+                                  <span>How to get a key?</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="settings-btn-action"
+                                  style={{ padding: '2px 8px', fontSize: '10px' }}
+                                  onClick={() => handleTestPing('groq', groqApiKey, agent1Model)}
+                                  disabled={pingTesting || !groqApiKey}
+                                >
+                                  Test ⚡
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              placeholder="gsk_..."
+                              value={groqApiKey}
+                              onChange={(e) => updateGroqApiKey(e.target.value)}
+                            />
+                            <p className="settings-help-text">
+                              Powers ultra-fast token generation for UI clicking and screen guidance.
+                            </p>
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'deepseek' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Brain size={14} style={{ color: '#38bdf8' }} />
+                                <span>DeepSeek API Key</span>
+                              </label>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('deepseek')}>
+                                  <HelpCircle size={11} />
+                                  <span>How to get a key?</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="settings-btn-action"
+                                  style={{ padding: '2px 8px', fontSize: '10px' }}
+                                  onClick={() => handleTestPing('deepseek', deepseekApiKey, 'deepseek-chat')}
+                                  disabled={pingTesting || !deepseekApiKey}
+                                >
+                                  Test ⚡
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              placeholder="sk-..."
+                              value={deepseekApiKey}
+                              onChange={(e) => updateDeepseekApiKey(e.target.value)}
+                            />
+                            <p className="settings-help-text">
+                              Powers deep reasoning actuator routines.
+                            </p>
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'assemblyai' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Mic size={14} style={{ color: '#4ade80' }} />
+                                <span>AssemblyAI API Key (Agent 3 Voice)</span>
+                              </label>
+                              <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('assemblyai')}>
+                                <HelpCircle size={11} />
+                                <span>How to get a key?</span>
+                              </button>
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              placeholder="AssemblyAI Token..."
+                              value={assemblyaiApiKey}
+                              onChange={(e) => updateAssemblyaiApiKey(e.target.value)}
+                            />
+                            <p className="settings-help-text">
+                              Enables bidirectional streaming voice conversations.
+                            </p>
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'sarvam' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Volume2 size={14} style={{ color: '#f59e0b' }} />
+                                <span>Sarvam AI API Key (Agent 3 Voice)</span>
+                              </label>
+                              <button type="button" className="settings-guide-btn compact" onClick={() => void openApiKeyGuide('sarvam')}>
+                                <HelpCircle size={11} />
+                                <span>How to get a key?</span>
+                              </button>
+                            </div>
+                            <input
+                              type="password"
+                              className="settings-text-input"
+                              placeholder="Sarvam API Token..."
+                              value={sarvamApiKey}
+                              onChange={(e) => updateSarvamApiKey(e.target.value)}
+                            />
+                            <p className="settings-help-text">
+                              Powers multilingual Indian voice synthesis and transcription.
+                            </p>
+                          </>
+                        )}
+
+                        {selectedKeyProvider === 'custom' && (
+                          <>
+                            <div className="settings-input-header">
+                              <label className="settings-label">
+                                <Wrench size={14} style={{ color: '#e2e8f0' }} />
+                                <span>Custom OpenAI-Compatible Endpoint</span>
+                              </label>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <input
+                                type="text"
+                                className="settings-text-input"
+                                placeholder="Endpoint URL (e.g. http://localhost:11434/v1)"
+                                value={customUrl}
+                                onChange={(e) => updateCustomUrl(e.target.value)}
+                              />
+                              <input
+                                type="text"
+                                className="settings-text-input"
+                                placeholder="Model Identifier (e.g. llama3.2)"
+                                value={customModel}
+                                onChange={(e) => updateCustomModel(e.target.value)}
+                              />
+                              <input
+                                type="password"
+                                className="settings-text-input"
+                                placeholder="API Key (optional for local servers)"
+                                value={customApiKey}
+                                onChange={(e) => updateCustomApiKey(e.target.value)}
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {(FALLBACK_AI_PROVIDERS as readonly string[]).includes(selectedKeyProvider) && (
+                          <div className="focused-provider-footer">
+                            <button
+                              type="button"
+                              className="settings-btn-action"
+                              onClick={() => applyProviderOrder([selectedKeyProvider, ...providerOrder.filter((p) => p !== selectedKeyProvider)], selectedKeyProvider)}
+                            >
+                              <ArrowUp size={12} />
+                              <span>Set as #1 Primary</span>
+                            </button>
+                            {!providerOrder.includes(selectedKeyProvider) ? (
+                              <button
+                                type="button"
+                                className="settings-btn-action settings-btn-secondary"
+                                onClick={() => applyProviderOrder([...providerOrder, selectedKeyProvider])}
+                              >
+                                <Plus size={12} />
+                                <span>Add as Fallback</span>
+                              </button>
+                            ) : (
+                              <span className="auth-pill connected">
+                                Position #{providerOrder.indexOf(selectedKeyProvider) + 1} in chain
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+                </>
                 )}
 
                 {/* TAB 3: MOBILE COMPANION */}

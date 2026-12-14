@@ -53,8 +53,12 @@ from ai.prompt import build_chat_prompt, build_preflight_prompt, build_prompt
 
 def _emit_status(phase: str, message: str) -> None:
     """Emit a progress status event to stdout for the frontend."""
-    out = sys.__stdout__ if hasattr(sys, '__stdout__') else sys.stdout
-    print(json.dumps({"type": "status", "phase": phase, "message": message}), flush=True, file=out)
+    try:
+        out = sys.__stdout__ if hasattr(sys, '__stdout__') and sys.__stdout__ is not None else sys.stdout
+        if out and not getattr(out, "closed", False):
+            print(json.dumps({"type": "status", "phase": phase, "message": message}), flush=True, file=out)
+    except Exception:
+        pass
 
 
 def _has_computer_use_action(question: str) -> bool:
@@ -2765,32 +2769,39 @@ def filter_ignored_overlay_items(items: list[dict], screenshot) -> list[dict]:
     if not rects:
         return items
 
-    sx = screenshot.width / screenshot.screen_width
-    sy = screenshot.height / screenshot.screen_height
-    max_area = (screenshot.width * screenshot.height) * 0.5
-    scaled_rects = []
-    for rect in rects:
-        rx = rect["x"] * sx
-        ry = rect["y"] * sy
-        rw = rect["width"] * sx
-        rh = rect["height"] * sy
-        if rw * rh >= max_area or (rw >= screenshot.width * 0.7 and rh >= screenshot.height * 0.7):
-            LOGGER.warning("Discarded oversized ignored overlay rect (%dx%d) to protect screen scanning", int(rw), int(rh))
-            continue
-        scaled_rects.append({
-            "x": rx,
-            "y": ry,
-            "width": rw,
-            "height": rh,
-        })
-    if not scaled_rects:
-        return items
+    try:
+        sw = float(getattr(screenshot, "width", 1280) or 1280)
+        sh = float(getattr(screenshot, "height", 720) or 720)
+        scw = float(getattr(screenshot, "screen_width", sw) or sw)
+        sch = float(getattr(screenshot, "screen_height", sh) or sh)
+        sx = sw / scw if scw > 0 else 1.0
+        sy = sh / sch if sch > 0 else 1.0
+        max_area = (sw * sh) * 0.5
+        scaled_rects = []
+        for rect in rects:
+            rx = rect["x"] * sx
+            ry = rect["y"] * sy
+            rw = rect["width"] * sx
+            rh = rect["height"] * sy
+            if rw * rh >= max_area or (rw >= sw * 0.7 and rh >= sh * 0.7):
+                LOGGER.warning("Discarded oversized ignored overlay rect (%dx%d) to protect screen scanning", int(rw), int(rh))
+                continue
+            scaled_rects.append({
+                "x": rx,
+                "y": ry,
+                "width": rw,
+                "height": rh,
+            })
+        if not scaled_rects:
+            return items
 
-    filtered = [item for item in items if not _item_center_in_any_rect(item, scaled_rects)]
-    removed = len(items) - len(filtered)
-    if removed:
-        LOGGER.info("Filtered %d items inside ignored overlay windows", removed)
-    return filtered
+        filtered = [item for item in items if not _item_center_in_any_rect(item, scaled_rects)]
+        removed = len(items) - len(filtered)
+        if removed:
+            LOGGER.info("Filtered %d items inside ignored overlay windows", removed)
+        return filtered
+    except Exception:
+        return items
 
 
 def _item_center_in_any_rect(item: dict, rects: list[dict]) -> bool:

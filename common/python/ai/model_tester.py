@@ -216,9 +216,20 @@ def ping_ai_model(
                     "details": resp.text[:200]
                 }
 
-        elif prov in ("custom", "openai"):
-            key = (api_key or os.getenv("CUSTOM_API_KEY", "")).strip()
-            base_url = (custom_url or os.getenv("BLINKY_CUSTOM_URL", "")).rstrip("/")
+        elif prov in ("openrouter", "nanogpt", "custom", "openai"):
+            if prov == "openrouter":
+                key = (api_key or os.getenv("OPENROUTER_API_KEY", "")).strip()
+                base_url = (custom_url or os.getenv("BLINKY_OPENROUTER_URL", "https://openrouter.ai/api/v1")).rstrip("/")
+                default_model = "google/gemini-2.0-flash-exp:free"
+            elif prov == "nanogpt":
+                key = (api_key or os.getenv("NANOGPT_API_KEY", "")).strip()
+                base_url = (custom_url or os.getenv("BLINKY_NANOGPT_URL", "https://nano-gpt.com/api/v1")).rstrip("/")
+                default_model = "gpt-4o-mini"
+            else:
+                key = (api_key or os.getenv("CUSTOM_API_KEY", "")).strip()
+                base_url = (custom_url or os.getenv("BLINKY_CUSTOM_URL", "")).rstrip("/")
+                default_model = os.getenv("BLINKY_CUSTOM_MODEL", "default")
+
             if not base_url:
                 return {
                     "ok": False,
@@ -226,14 +237,27 @@ def ping_ai_model(
                     "model": model or "unknown",
                     "latency_ms": 0,
                     "status_code": 400,
-                    "error": "Missing Custom API URL",
-                    "details": "Please enter custom OpenAI-compatible endpoint URL."
+                    "error": "Missing Endpoint URL",
+                    "details": "Please enter endpoint URL."
+                }
+            if prov in ("openrouter", "nanogpt") and not key:
+                return {
+                    "ok": False,
+                    "provider": prov,
+                    "model": model or default_model,
+                    "latency_ms": 0,
+                    "status_code": 401,
+                    "error": f"Missing {prov} API Key",
+                    "details": f"Please sign in with {prov} or paste an API key."
                 }
             endpoint = f"{base_url}/chat/completions" if not base_url.endswith("/chat/completions") else base_url
-            active_model = (model or os.getenv("BLINKY_CUSTOM_MODEL", "default")).strip()
+            active_model = (model or default_model).strip()
             headers = {"Content-Type": "application/json"}
             if key:
                 headers["Authorization"] = f"Bearer {key}"
+            if "openrouter.ai" in base_url:
+                headers["HTTP-Referer"] = "https://blinky.app"
+                headers["X-Title"] = "Blinky"
             resp = requests.post(
                 endpoint,
                 headers=headers,
@@ -262,7 +286,7 @@ def ping_ai_model(
                     "model": active_model,
                     "latency_ms": latency,
                     "status_code": resp.status_code,
-                    "error": f"Custom Endpoint HTTP {resp.status_code}",
+                    "error": f"{prov.capitalize()} HTTP {resp.status_code}",
                     "details": resp.text[:200]
                 }
 
@@ -274,7 +298,7 @@ def ping_ai_model(
                 "latency_ms": 0,
                 "status_code": 400,
                 "error": f"Unsupported provider: {provider}",
-                "details": "Supported: groq, gemini, deepseek, ollama, custom"
+                "details": "Supported: groq, gemini, openrouter, nanogpt, deepseek, ollama, custom"
             }
 
     except Exception as exc:
