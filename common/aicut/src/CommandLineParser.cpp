@@ -1,6 +1,7 @@
 #include "CommandLineParser.h"
 
 #include <cstdlib>
+#include <cmath>
 #include <set>
 #include <map>
 #include <sstream>
@@ -12,7 +13,7 @@ namespace
         char* endPointer = nullptr;
         value = std::strtod(text.c_str(), &endPointer);
 
-        return endPointer != text.c_str() && *endPointer == '\0';
+        return endPointer != text.c_str() && *endPointer == '\0' && std::isfinite(value);
     }
 
     std::vector<std::string> splitString(const std::string& text, char delimiter)
