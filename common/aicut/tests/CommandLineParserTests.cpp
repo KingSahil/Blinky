@@ -206,6 +206,30 @@ int main()
         if (!expect(command.inputPaths.size() == 2, "merge command should parse 2 inputs")) return 1;
     }
 
+    for (const std::string& value : {"nan", "inf", "-inf", "1e9999"})
+    {
+        for (const std::string& flag : {"--start", "--end"})
+        {
+            std::vector<std::string> arguments = {
+                "AIVideoEditor", "trim", "--input", "input.mp4",
+                "--output", "clip.mp4", "--start", "0", "--end", "10"
+            };
+            arguments[flag == "--start" ? 7 : 9] = value;
+            ParsedCommand command = parseCommandLine(arguments);
+            if (!expect(!command.isValid, "non-finite trim time should fail")) return 1;
+            if (!expect(command.errorMessage.find(flag) != std::string::npos,
+                        "invalid time option should be named")) return 1;
+        }
+
+        ParsedCommand command = parseCommandLine({
+            "AIVideoEditor", "add-song", "--video", "clip.mp4", "--song", "song.mp3",
+            "--output", "final.mp4", "--music-volume", value
+        });
+        if (!expect(!command.isValid, "non-finite music volume should fail")) return 1;
+        if (!expect(command.errorMessage.find("--music-volume") != std::string::npos,
+                    "invalid volume option should be named")) return 1;
+    }
+
     std::cout << "All CommandLineParser tests passed.\n";
     return 0;
 }

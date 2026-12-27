@@ -122,6 +122,8 @@ Usage:
 ```
 
 This creates a new video clip from second `10` to second `25`.
+Start and end must be finite numbers in seconds. The end must be after the start.
+Music volume must be a finite number between 0 and 1.
 
 ## Add Background Music
 
